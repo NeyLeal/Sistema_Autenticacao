@@ -1,6 +1,6 @@
 # Roadmap de sistemas
 
-Ordem proposta para construir os sistemas da família, um depois do outro. Cada sistema é um repositório próprio, com banco próprio, e conversa com os demais só por contrato (API e eventos). A lista é uma proposta: deve ser ajustada aos sistemas reais do trabalho do Ney.
+Ordem proposta para construir os sistemas da família, um depois do outro. Cada sistema é um repositório próprio, com banco próprio, e conversa com os demais só por contrato (API e eventos). Todos os sistemas da lista fazem parte do plano; Autenticação e Cadastro vêm primeiro.
 
 ## Regras de convivência
 
@@ -65,9 +65,3 @@ flowchart LR
 2. Definir o dono de cada dado e os eventos que publica e consome.
 3. Modelo de ameaças curto se tocar dados pessoais, dinheiro ou acesso.
 4. Fila de tarefas pequenas (uma branch e um PR cada) com os critérios de aceite.
-
-## Perguntas para ajustar a lista
-
-1. Quais sistemas do trabalho do Ney valem reproduzir primeiro, e há algum que não está na lista?
-2. O Cadastro do trabalho é só de pessoas ou também de produtos, fornecedores e empresas?
-3. Os sistemas devem ficar em repositórios separados (recomendado) ou num monorepo no começo, para facilitar o estudo?

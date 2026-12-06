@@ -90,7 +90,7 @@ Referências de base: OWASP ASVS 5, OWASP Top 10, OWASP API Security Top 10, OAu
 57. **Segredos fora do repositório** (user-secrets em dev, variáveis ou cofre em produção) e `.gitignore` com chaves e certificados desde o primeiro commit.
 58. **Backup e restauração testados.** Perder as chaves ou o banco de identidade derruba todos os sistemas.
 59. **Ensaie a falha:** o que acontece quando o servidor de identidade cai? Tokens curtos validados localmente mantêm as APIs funcionando por alguns minutos; documente e teste isso.
-60. **Registre decisões em ADR** (`docs/adr/`): por que OpenIddict, por que PostgreSQL, por que BFF. Em seis meses isso vale ouro.
+60. **Registre decisões em ADR** (`docs/adr/`): por que OpenIddict, por que SQL Server, por que BFF. Em seis meses isso vale ouro.
 
 ## Para estudar (opcional)
 

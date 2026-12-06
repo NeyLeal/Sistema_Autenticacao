@@ -1,6 +1,6 @@
 # Plano de implementação
 
-Tudo aqui é proposta inicial. Os itens marcados como **decisão** esperam confirmação do Ney antes de virar código.
+As decisões já tomadas estão na seção 3 e as pendentes na seção 7. O restante é proposta.
 
 ## 1. Objetivo
 
@@ -24,29 +24,36 @@ Dentro:
 
 Fora (fica no sistema de Cadastro): dados cadastrais completos da pessoa, documentos, endereços, histórico. A identidade guarda só o necessário para entrar: identificador, e-mail, credenciais, estado da conta e um identificador de pessoa que aponta para o Cadastro.
 
-## 3. Arquitetura proposta
+## 3. Arquitetura
 
 | Parte | Proposta | Motivo |
 |---|---|---|
-| Servidor de identidade | .NET 10, ASP.NET Core, ASP.NET Core Identity + OpenIddict | Mesma stack do trabalho e do outro projeto; OpenIddict é gratuito e implementa OIDC de verdade, o que é o objetivo de estudo |
-| Banco | PostgreSQL em contêiner | Gratuito, bom para rodar em casa; o domínio não depende do banco |
+| Servidor de identidade | .NET 10, ASP.NET Core, ASP.NET Core Identity + OpenIddict | OpenIddict é gratuito e implementa OIDC de verdade, o que é o objetivo de estudo |
+| Banco | SQL Server (edição Developer, gratuita para desenvolvimento) | Roda localmente ou em contêiner |
 | Cache e limites | Redis (a partir da fase de produção local) | Rate limit e bloqueio compartilhados entre instâncias |
-| Frontend | Blazor Web App (portal e console), CSS próprio com componentes Razor | Segue a decisão de UI do outro projeto; autenticação por cookie no servidor, sem token no navegador |
+| Frontend | React, TypeScript, Vite e Tailwind CSS (portal e console) | Cookie de sessão na mesma origem, sem token no navegador |
 | Mensageria | Outbox no banco e um broker (RabbitMQ) quando houver o segundo sistema | Eventos de usuário criado, desativado e papel alterado |
 | Observabilidade | OpenTelemetry, logs estruturados, painel Grafana local | Rastrear um login entre sistemas |
 | Infra local | Docker Compose (identidade, banco, redis, e-mail de teste) | Qualquer um sobe com um comando |
-| Testes | xUnit, WebApplicationFactory, Testcontainers, Playwright para o frontend | Integração real desde o início |
+| Testes | xUnit, WebApplicationFactory, Testcontainers, Vitest e Playwright para o frontend | Integração real desde o início |
 
-**Decisão 1:** construir com OpenIddict (recomendado, aprende o protocolo) ou adotar Keycloak pronto e só integrar. Duende IdentityServer fica fora por exigir licença paga em uso comercial.
-**Decisão 2:** PostgreSQL (recomendado) ou SQL Server, igual ao trabalho.
-**Decisão 3:** Blazor (recomendado, coerente com o outro projeto) ou React no portal.
+### Decisões tomadas
+
+| Tema | Decisão |
+|---|---|
+| Servidor de identidade | OpenIddict com ASP.NET Core Identity |
+| Banco | SQL Server |
+| Portal | React com TypeScript e Tailwind CSS, servido na mesma origem da API, com sessão em cookie `HttpOnly` (sem token no navegador) |
+| Login social | Na primeira versão |
+| Ambiente | Local, sem custo de nuvem |
+| Repositórios | Um por sistema |
 
 ### Estrutura de pastas prevista
 
 ```
 src/
   Identity.Api            servidor OIDC e endpoints administrativos
-  Identity.Web            portal e console (frontend)
+  Identity.Web            portal e console (React e Tailwind)
   Identity.Application    casos de uso
   Identity.Domain         regras e entidades
   Identity.Infrastructure dados, e-mail, cache, chaves
@@ -68,13 +75,13 @@ Cada fase vira uma fila de tarefas pequenas (uma branch e um PR cada), passando 
 | Fase | Entrega | Pronto quando |
 |---|---|---|
 | F0 Fundação | Solução, CI, Docker Compose, ADRs, regras de branch no GitHub, política de segurança, modelo de ameaças inicial | Um comando sobe o ambiente e o CI roda build, testes e varredura de segredos |
-| F1 Contas | Registro, confirmação de e-mail, login, senha com Argon2id, bloqueio por tentativas, rate limit, recuperação de senha | Fluxo completo testado, sem enumeração de contas |
+| F1 Contas | Registro, confirmação de e-mail, login local e social, senha com Argon2id, bloqueio por tentativas, rate limit, recuperação de senha | Fluxo completo testado, sem enumeração de contas |
 | F2 Protocolo | Authorization Code com PKCE, access token curto, refresh rotativo com detecção de reuso, JWKS com rotação de chaves, revogação e introspecção, client credentials | Um cliente de exemplo faz login e chama uma API protegida |
 | F3 Autorização | Papéis, permissões, escopos por cliente, organizações, política de decisão e endpoint de checagem | Matriz de permissões testada, negação por padrão |
 | F4 MFA | TOTP, códigos de recuperação, passkeys (WebAuthn), step-up para ações sensíveis | MFA obrigatório configurável por papel |
 | F5 Frontend | Portal de login e consentimento, autoatendimento (senha, MFA, sessões), console de usuários, clientes, papéis | Responsivo, acessível (WCAG 2.2 AA) e testado ponta a ponta |
 | F6 Auditoria | Registro imutável de eventos de acesso, painéis, alertas | Toda mudança de acesso rastreável a quem, quando e de onde |
-| F7 Integração | Eventos por outbox, pacote cliente para os outros sistemas, login social como federação | O Cadastro (sistema 2) usa este sistema sem código especial |
+| F7 Integração | Eventos por outbox, pacote cliente para os outros sistemas | O Cadastro (sistema 2) usa este sistema sem código especial |
 | F8 Endurecimento | Revisão de segurança completa, backup e restauração testados, rotação de chaves ensaiada, LGPD | Checklist de produção fechado |
 
 Ordem segura: F0 a F3 formam o mínimo utilizável pelo próximo sistema. F4 a F6 podem andar em paralelo depois disso.
@@ -98,7 +105,8 @@ Ordem segura: F0 a F3 formam o mínimo utilizável pelo próximo sistema. F4 a F
 
 ## 7. Perguntas abertas
 
-1. Decisões 1, 2 e 3 da seção 3.
-2. Haverá login social (Google, Microsoft) na primeira versão ou só depois?
-3. O modelo de organização é multi-tenant de verdade (várias empresas isoladas) ou uma única organização com departamentos?
-4. Qual o ambiente final: só local com Docker, ou também uma hospedagem na nuvem?
+1. Modelo de organizações (tenants).
+2. Provedores de login social e regra de vínculo com conta existente.
+3. Política de registro de contas.
+4. Regra de senha, MFA obrigatório e duração de sessão.
+5. Retenção e exclusão de dados.
