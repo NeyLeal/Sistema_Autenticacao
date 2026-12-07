@@ -1,5 +1,6 @@
 using Identity.Domain.Accounts;
 using Identity.Domain.Organizations;
+using Identity.Domain.Registrations;
 using Identity.Infrastructure.Accounts;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -21,6 +22,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<OrganizationMembership> Memberships => Set<OrganizationMembership>();
 
+    public DbSet<PendingRegistration> PendingRegistrations => Set<PendingRegistration>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -28,6 +31,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         builder.HasDefaultSchema(Schema);
         ConfigureAccounts(builder);
         ConfigureOrganizations(builder);
+        ConfigurePendingRegistrations(builder);
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
@@ -88,8 +92,29 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             membership.ToTable("OrganizationMemberships");
             membership.HasKey(entity => new { entity.AccountId, entity.OrganizationId });
             membership.Property(entity => entity.CreatedAt);
+            membership.Property(entity => entity.IsAdministrator);
             membership.HasOne<Account>().WithMany().HasForeignKey(entity => entity.AccountId);
             membership.HasOne<Organization>().WithMany().HasForeignKey(entity => entity.OrganizationId);
+        });
+    }
+
+    private static void ConfigurePendingRegistrations(ModelBuilder builder)
+    {
+        builder.Entity<PendingRegistration>(pending =>
+        {
+            pending.ToTable("PendingRegistrations", table => table.HasCheckConstraint(
+                "CK_PendingRegistrations_Kind",
+                $"[Kind] IN ({string.Join(", ", Enum.GetValues<PendingRegistrationKind>().Select(kind => (int)kind))})"));
+            pending.HasKey(entity => entity.NormalizedEmail);
+            pending.Property(entity => entity.NormalizedEmail).HasMaxLength(EmailAddress.MaximumLength);
+            pending.Property(entity => entity.Email).HasMaxLength(EmailAddress.MaximumLength).IsRequired();
+            pending.Property(entity => entity.Kind);
+            pending.Property(entity => entity.TokenHash).HasMaxLength(ConfirmationToken.HashLength).IsFixedLength();
+            pending.Property(entity => entity.CreatedAt);
+            pending.Property(entity => entity.ExpiresAt);
+            pending.Ignore(entity => entity.GrantsAdministration);
+            pending.HasIndex(entity => entity.TokenHash).IsUnique();
+            pending.HasIndex(entity => entity.ExpiresAt);
         });
     }
 }

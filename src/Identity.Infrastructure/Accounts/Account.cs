@@ -15,6 +15,12 @@ public sealed class Account : IdentityUser<Guid>
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    public void ConfirmEmail()
+    {
+        EmailConfirmed = true;
+        Status = AccountStatus.Active;
+    }
+
     public static Account CreatePending(string email, DateTimeOffset createdAt) => new()
     {
         Id = Guid.CreateVersion7(createdAt),

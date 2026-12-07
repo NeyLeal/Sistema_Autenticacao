@@ -9,7 +9,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Identity.Infrastructure.Accounts;
 
-internal sealed class AccountCreator(AuthDbContext database, UserManager<Account> users, TimeProvider clock)
+internal sealed class AccountCreator(
+    AuthDbContext database,
+    UserManager<Account> users,
+    IPasswordHasher<Account> hasher,
+    IAccountPasswordPolicy passwords,
+    TimeProvider clock)
     : IAccountCreator
 {
     private const int DuplicateKeyInUniqueIndex = 2601;
@@ -22,6 +27,7 @@ internal sealed class AccountCreator(AuthDbContext database, UserManager<Account
         [nameof(IdentityErrorDescriber.InvalidEmail)] = AccountError.InvalidEmail,
         [nameof(IdentityErrorDescriber.InvalidUserName)] = AccountError.InvalidEmail,
         [nameof(PasswordViolation.Required)] = AccountError.PasswordRequired,
+        [nameof(PasswordViolation.Malformed)] = AccountError.PasswordMalformed,
         [nameof(PasswordViolation.TooShort)] = AccountError.PasswordTooShort,
         [nameof(PasswordViolation.TooLong)] = AccountError.PasswordTooLong,
         [nameof(PasswordViolation.MissingUppercase)] = AccountError.PasswordMissingUppercase,
@@ -42,17 +48,66 @@ internal sealed class AccountCreator(AuthDbContext database, UserManager<Account
 
         var account = Account.CreatePending(address, clock.GetUtcNow());
 
+        return await PersistAsync(
+            account,
+            () => users.CreateAsync(account, password ?? string.Empty),
+            isAdministrator: false,
+            claim: null,
+            cancellationToken);
+    }
+
+    public async Task<AccountCreationResult> CreateConfirmedAsync(
+        ConfirmedAccount account,
+        Func<CancellationToken, Task<bool>> claim,
+        CancellationToken cancellationToken)
+    {
+        var violations = passwords.Check(account.Password);
+
+        if (violations.Count > 0)
+        {
+            return AccountCreationResult.Failure([.. violations]);
+        }
+
+        var confirmed = Account.CreatePending(account.Email, clock.GetUtcNow());
+        confirmed.ConfirmEmail();
+        confirmed.PasswordHash = hasher.HashPassword(confirmed, account.Password);
+
+        return await PersistAsync(
+            confirmed,
+            () => users.CreateAsync(confirmed),
+            account.IsAdministrator,
+            claim,
+            cancellationToken);
+    }
+
+    private async Task<AccountCreationResult> PersistAsync(
+        Account account,
+        Func<Task<IdentityResult>> store,
+        bool isAdministrator,
+        Func<CancellationToken, Task<bool>>? claim,
+        CancellationToken cancellationToken)
+    {
         try
         {
             await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-            var outcome = await users.CreateAsync(account, password ?? string.Empty);
+
+            if (claim is not null && !await claim(cancellationToken))
+            {
+                return AccountCreationResult.Failure(AccountError.ConfirmationUnavailable);
+            }
+
+            var outcome = await store();
 
             if (!outcome.Succeeded)
             {
                 return AccountCreationResult.Failure([.. outcome.Errors.Select(Translate).Distinct()]);
             }
 
-            database.Memberships.Add(new OrganizationMembership(account.Id, Organization.DefaultId, account.CreatedAt));
+            database.Memberships.Add(new OrganizationMembership(
+                account.Id,
+                Organization.DefaultId,
+                account.CreatedAt,
+                isAdministrator));
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 

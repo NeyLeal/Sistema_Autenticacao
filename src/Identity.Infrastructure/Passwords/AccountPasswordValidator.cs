@@ -29,7 +29,7 @@ public sealed class AccountPasswordValidator(CommonPasswords commonPasswords) : 
 
         if (!PasswordRules.TryNormalize(password, out var normalized))
         {
-            return [PasswordViolation.Required];
+            return [PasswordViolation.Malformed];
         }
 
         var violations = PasswordRules.Check(normalized);
