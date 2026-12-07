@@ -1,6 +1,6 @@
 # Plano de implementação
 
-As decisões já tomadas estão na seção 3 e as pendentes na seção 7. O restante é proposta.
+As decisões tomadas estão na seção 3. O restante é proposta.
 
 ## 1. Objetivo
 
@@ -47,6 +47,15 @@ Fora (fica no sistema de Cadastro): dados cadastrais completos da pessoa, docume
 | Login social | Na primeira versão |
 | Ambiente | Local, sem custo de nuvem |
 | Repositórios | Um por sistema |
+| Organizações | Modelo preparado para várias, começando com uma |
+| Provedores sociais | Google, Microsoft e GitHub; vínculo com conta existente só após a pessoa entrar nela |
+| Registro | Aberto com confirmação de e-mail; administradores por convite |
+| Senha | Mínimo de 8 caracteres, com maiúscula, minúscula e caractere especial; senhas comuns bloqueadas |
+| MFA | Obrigatório para administradores, opcional para os demais |
+| Sessão | Access token de 10 minutos; refresh rotativo por até 7 dias |
+| Exclusão de conta | Anonimização após 30 dias; auditoria guardada por 1 ano, sem dados pessoais |
+| E-mail | Caixa de teste local (Mailpit), sem envio real |
+| Cadastro | Base de pessoas da família; os dois sistemas se mantêm atualizados automaticamente por eventos |
 
 ### Estrutura de pastas prevista
 
@@ -102,11 +111,3 @@ Ordem segura: F0 a F3 formam o mínimo utilizável pelo próximo sistema. F4 a F
 | Chaves de assinatura vazadas ou nunca rotacionadas | Rotação planejada, chaves fora do repositório, JWKS com sobreposição |
 | Ponto único de falha para todos os sistemas | Tokens curtos validados localmente (sem chamar o servidor a cada requisição), health checks, plano de recuperação |
 | Escopo crescer sem fim | Fases fechadas, uma tarefa por vez, decisões registradas em ADR |
-
-## 7. Perguntas abertas
-
-1. Modelo de organizações (tenants).
-2. Provedores de login social e regra de vínculo com conta existente.
-3. Política de registro de contas.
-4. Regra de senha, MFA obrigatório e duração de sessão.
-5. Retenção e exclusão de dados.

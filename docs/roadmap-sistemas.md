@@ -58,6 +58,8 @@ flowchart LR
 - O Cadastro é dono da pessoa. A Autenticação guarda um identificador de pessoa opaco, não o CPF.
 - Pessoa criada no Cadastro pode gerar um convite de acesso; usuário criado na Autenticação aponta para a pessoa.
 - Desativar a pessoa no Cadastro dispara evento que desativa o acesso; desativar o acesso não apaga a pessoa.
+- A sincronização é automática nos dois sentidos: o Cadastro publica criação, alteração, desativação e exclusão de pessoa; a Autenticação publica criação, alteração, desativação e exclusão de conta. Cada um atualiza sua cópia sem alterar o dado de que o outro é dono.
+- Até o Cadastro existir, a Autenticação já nasce com o identificador de pessoa e os eventos de conta.
 
 ## Antes de começar cada sistema
 
