@@ -1,20 +1,23 @@
+using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Identity.UnitTests;
 
 public sealed class VersionedFilesTests
 {
-    private static readonly string[] SourceFolders = ["src", "tests"];
-    private static readonly string[] IgnoredFolders = ["bin", "obj", "TestResults"];
+    private const string VariableMarker =
+        @"(?:\$\$?[A-Za-z_]\w*|\$env:[A-Za-z_]\w*|\$\{[A-Za-z_]\w*(?::?\?[^}\r\n]*)?\})(?=[;""'\s]|$)";
+
+    private const string EmptyValue = @"\r?$";
 
     private static readonly string[] ForbiddenPatterns =
     [
-        @"Password\s*=",
-        @"\bPwd\s*=",
-        @"User\s+ID\s*=",
-        @"\bUID\s*=",
-        @"[A-Za-z]:\\{1,2}Users\b",
-        $@"\b{Regex.Escape(Environment.MachineName)}\b"
+        $@"(?i:Password|\bPwd)\s*=(?![ \t]*(?:{VariableMarker}|{EmptyValue}))",
+        $@"(?i:User\s+ID|\bUID)\s*=(?![ \t]*(?:{VariableMarker}|sa\b|{EmptyValue}))",
+        $@"[A-Z0-9]_PASSWORD[ \t]*:(?![ \t]+{VariableMarker})(?=[ \t]+\S)",
+        @"(?i:[A-Z]:\\{1,2}Users\b)",
+        $@"(?i:\b{Regex.Escape(Environment.MachineName)}\b)"
     ];
 
     [Fact]
@@ -22,24 +25,68 @@ public sealed class VersionedFilesTests
     {
         var violations =
             from file in VersionedFiles()
-            let content = File.ReadAllText(file)
+            let content = File.ReadAllText(Path.Combine(Repository.Root, file))
             from pattern in ForbiddenPatterns
-            where Regex.IsMatch(content, pattern, RegexOptions.IgnoreCase)
-            select $"{Path.GetRelativePath(Repository.Root, file)}: {pattern}";
+            where Matches(content, pattern)
+            select $"{file}: {pattern}";
 
         Assert.Empty(violations);
     }
 
-    private static IEnumerable<string> VersionedFiles()
-    {
-        var sources = SourceFolders
-            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(Repository.Root, folder), "*", SearchOption.AllDirectories))
-            .Where(file => !Path.GetRelativePath(Repository.Root, file)
-                .Split(Path.DirectorySeparatorChar)
-                .Any(segment => IgnoredFolders.Contains(segment)));
+    [Theory]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData("deploy/docker-compose.yml")]
+    [InlineData("deploy/.env.example")]
+    [InlineData("docs/plano.md")]
+    public void VersionedFiles_CoverEveryFolder(string file) => Assert.Contains(file, VersionedFiles());
 
-        return Directory.EnumerateFiles(Repository.Root)
-            .Where(file => Path.GetFileName(file) != ".git")
-            .Concat(sources);
+    [Fact]
+    public void VersionedFiles_SkipIgnoredFiles() =>
+        Assert.DoesNotContain(VersionedFiles(), file => file.Split('/').Any(segment => segment is "bin" or "obj"));
+
+    [Theory]
+    [InlineData("Password" + "=abc123;")]
+    [InlineData("password" + " = abc123")]
+    [InlineData("Pwd" + "=abc123")]
+    [InlineData("Password" + "=$abc!123")]
+    [InlineData("Password" + "=${NAME:-abc123}")]
+    [InlineData("MSSQL_SA_PASSWORD" + "=abc123")]
+    [InlineData("MSSQL_SA_PASSWORD" + ": abc123")]
+    [InlineData("User ID" + "=admin;")]
+    [InlineData("C:" + @"\Users\someone")]
+    public void Patterns_RejectLiteralValues(string content) =>
+        Assert.Contains(ForbiddenPatterns, pattern => Matches(content, pattern));
+
+    [Theory]
+    [InlineData("Password" + "=$senha;Encrypt=True")]
+    [InlineData("Password" + "=${password};")]
+    [InlineData("Password" + "=$env:SENHA")]
+    [InlineData("SQLCMDPASSWORD" + "=$$MSSQL_SA_PASSWORD sqlcmd")]
+    [InlineData("MSSQL_SA_PASSWORD" + "=\r\n")]
+    [InlineData("MSSQL_SA_PASSWORD" + ": ${MSSQL_SA_PASSWORD:?defina o valor}")]
+    [InlineData("User ID" + "=sa;")]
+    public void Patterns_AcceptVariableMarkers(string content) =>
+        Assert.DoesNotContain(ForbiddenPatterns, pattern => Matches(content, pattern));
+
+    private static bool Matches(string content, string pattern) =>
+        Regex.IsMatch(content, pattern, RegexOptions.Multiline);
+
+    private static string[] VersionedFiles()
+    {
+        var start = new ProcessStartInfo("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        {
+            WorkingDirectory = Repository.Root,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = Encoding.UTF8
+        };
+
+        using var git = Process.Start(start)!;
+        var output = git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+
+        Assert.Equal(0, git.ExitCode);
+
+        return [.. output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(file => File.Exists(Path.Combine(Repository.Root, file)))];
     }
 }
