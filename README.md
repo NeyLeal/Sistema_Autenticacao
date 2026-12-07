@@ -4,7 +4,34 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 0: planejamento. Ainda não há código.
+Fase 0: fundação. A solução .NET compila, testa e sobe localmente com verificação de saúde; ainda não há contas nem login.
+
+## Como rodar
+
+Requisitos: SDK do .NET 10 e SQL Server local com autenticação integrada do Windows.
+
+1. Crie o banco vazio:
+
+   ```powershell
+   sqlcmd -S localhost -E -C -Q "CREATE DATABASE SistemaAutenticacao"
+   ```
+
+2. Guarde a string de conexão fora do repositório (`TrustServerCertificate` só serve para o ambiente local):
+
+   ```powershell
+   dotnet user-secrets set "ConnectionStrings:Identity" "Server=localhost;Database=SistemaAutenticacao;Integrated Security=True;TrustServerCertificate=True" --project src/Identity.Api
+   ```
+
+   Fora do desenvolvimento, use a variável de ambiente `ConnectionStrings__Identity`.
+
+3. Teste e suba a API:
+
+   ```powershell
+   dotnet test SistemaAutenticacao.slnx
+   dotnet run --project src/Identity.Api
+   ```
+
+4. Confira `http://localhost:5080/health/live` (processo no ar) e `http://localhost:5080/health/ready` (banco acessível).
 
 ## Documentação
 
