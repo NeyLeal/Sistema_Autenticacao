@@ -4,7 +4,7 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 1: contas. A solução guarda contas ligadas a uma organização, com senha em Argon2id; ainda não há endpoints de registro e login.
+Fase 1: contas. A API faz o registro com confirmação de e-mail e o convite de administrador por comando; ainda não há login.
 
 ## Como rodar
 
@@ -63,6 +63,38 @@ Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na
    ```
 
 7. Confira `https://localhost:5443/health/live` (processo no ar) e `https://localhost:5443/health/ready` (banco acessível). `http://localhost:5080` redireciona para HTTPS.
+
+### Registro, confirmação e convite
+
+Com a API no ar, peça o registro, abra a caixa de teste em `http://127.0.0.1:8025`, copie o código que vem depois de `#token=` no link e confirme (a página do link ainda não existe):
+
+```powershell
+Invoke-RestMethod https://localhost:5443/api/v1/contas/registro -Method Post -ContentType 'application/json' -Body (@{ email = 'pessoa@example.com' } | ConvertTo-Json)
+$codigo = Read-Host 'Código do e-mail'
+$escolhida = Read-Host 'Senha nova'
+Invoke-RestMethod https://localhost:5443/api/v1/contas/confirmacao -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ token = $codigo; senha = $escolhida } | ConvertTo-Json)
+```
+
+Um administrador nasce só por convite, enviado por este comando no computador do servidor (não existe rota HTTP para isso). O convite vale 72 horas; a confirmação de registro, 24:
+
+```powershell
+dotnet run --project src/Identity.Api -- convidar-administrador admin@example.com
+```
+
+### Configuração de e-mail e limites
+
+No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, defina por variável de ambiente (`__` separa os níveis):
+
+| Chave | Uso | Padrão |
+|---|---|---|
+| `Registration:PublicOrigin` | Origem usada no link do e-mail (HTTPS, sem caminho) | obrigatório |
+| `Smtp:Host`, `Smtp:Port` | Servidor de envio | host obrigatório, porta 587 |
+| `Smtp:Security` | `StartTls` ou `SslOnConnect` | `StartTls` |
+| `Smtp:Sender` | Remetente | obrigatório |
+| `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
+| `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
+| `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
+| `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
 
 Para encerrar: `docker compose -f deploy/docker-compose.yml down` (com `-v`, os dados do banco são apagados).
 
