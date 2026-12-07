@@ -19,3 +19,6 @@ dotnet_sort_system_directives_first = true
 
 [tests/**/*.cs]
 dotnet_diagnostic.CA1707.severity = none
+
+[src/Identity.Infrastructure/Persistence/Migrations/*.cs]
+generated_code = true

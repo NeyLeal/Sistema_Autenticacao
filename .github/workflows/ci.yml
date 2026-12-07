@@ -55,11 +55,31 @@ jobs:
       - name: SQL Server e e-mail de teste
         run: |
           set -euo pipefail
-          generated="Ci1-$(openssl rand -hex 24)"
-          echo "::add-mask::${generated}"
-          echo "MSSQL_SA_PASSWORD=${generated}" >> "$GITHUB_ENV"
-          echo "ConnectionStrings__Identity=Server=127.0.0.1,14333;Database=master;User ID=sa;Password=${generated};TrustServerCertificate=True" >> "$GITHUB_ENV"
-          MSSQL_SA_PASSWORD=${generated} docker compose -f deploy/docker-compose.yml up -d --wait --wait-timeout 180
+          admin_secret="Ci1-$(openssl rand -hex 24)"
+          app_secret="Ci2-$(openssl rand -hex 24)"
+          echo "::add-mask::${admin_secret}"
+          echo "::add-mask::${app_secret}"
+          app_login=sistema_autenticacao_app
+          server="Server=127.0.0.1,14333;Database=SistemaAutenticacao"
+          {
+            echo "MSSQL_SA_PASSWORD=${admin_secret}"
+            echo "AUTH_APP_PASSWORD=${app_secret}"
+            echo "ConnectionStrings__IdentityAdmin=${server};User ID=sa;Password=${admin_secret};TrustServerCertificate=True"
+            echo "ConnectionStrings__Identity=${server};User ID=${app_login};Password=${app_secret};TrustServerCertificate=True"
+          } >> "$GITHUB_ENV"
+          MSSQL_SA_PASSWORD=${admin_secret} docker compose -f deploy/docker-compose.yml up -d --wait --wait-timeout 180
+
+      - name: Banco e login da aplicação
+        run: |
+          set -euo pipefail
+          docker compose -f deploy/docker-compose.yml exec -T -e AUTH_APP_PASSWORD sqlserver bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -I -f 65001 -v AUTH_DB=SistemaAutenticacao AUTH_APP_LOGIN=sistema_autenticacao_app -i /opt/sql/criar-banco.sql'
+
+      - name: Migração
+        run: |
+          set -euo pipefail
+          dotnet tool restore
+          dotnet ef migrations has-pending-model-changes --project src/Identity.Infrastructure --startup-project src/Identity.Api --no-build
+          dotnet ef database update --project src/Identity.Infrastructure --startup-project src/Identity.Api --no-build
 
       - name: Testes
         run: dotnet test SistemaAutenticacao.slnx --no-build

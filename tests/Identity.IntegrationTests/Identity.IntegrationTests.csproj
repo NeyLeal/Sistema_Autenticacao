@@ -13,6 +13,9 @@
     <ProjectReference Include="..\..\src\Identity.Api\Identity.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Identity.UnitTests\Repository.cs" Link="Repository.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
