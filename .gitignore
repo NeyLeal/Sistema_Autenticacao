@@ -17,3 +17,6 @@ secrets.json
 *.key
 *.pem
 *.log
+appsettings.Development.json
+deploy/.env*
+!deploy/.env.example
