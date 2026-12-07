@@ -9,11 +9,13 @@ public sealed class VersionedFilesTests
     private const string VariableMarker =
         @"(?:\$\$?[A-Za-z_]\w*|\$env:[A-Za-z_]\w*|\$\{[A-Za-z_]\w*(?::?\?[^}\r\n]*)?\})(?=[;""'\s]|$)";
 
+    private const string ScriptVariable = @"N'\$\([A-Za-z_]\w*\)'(?=[;,\s]|$)";
+
     private const string EmptyValue = @"\r?$";
 
     private static readonly string[] ForbiddenPatterns =
     [
-        $@"(?i:Password|\bPwd)\s*=(?![ \t]*(?:{VariableMarker}|{EmptyValue}))",
+        $@"(?i:Password|\bPwd)\s*=(?![ \t]*(?:{VariableMarker}|{ScriptVariable}|{EmptyValue}))",
         $@"(?i:User\s+ID|\bUID)\s*=(?![ \t]*(?:{VariableMarker}|sa\b|{EmptyValue}))",
         $@"[A-Z0-9]_PASSWORD[ \t]*:(?![ \t]+{VariableMarker})(?=[ \t]+\S)",
         @"(?i:[A-Z]:\\{1,2}Users\b)",
@@ -36,6 +38,7 @@ public sealed class VersionedFilesTests
     [Theory]
     [InlineData(".github/workflows/ci.yml")]
     [InlineData("deploy/docker-compose.yml")]
+    [InlineData("deploy/sql/criar-banco.sql")]
     [InlineData("deploy/.env.example")]
     [InlineData("docs/plano.md")]
     public void VersionedFiles_CoverEveryFolder(string file) => Assert.Contains(file, VersionedFiles());
@@ -53,6 +56,7 @@ public sealed class VersionedFilesTests
     [InlineData("MSSQL_SA_PASSWORD" + "=abc123")]
     [InlineData("MSSQL_SA_PASSWORD" + ": abc123")]
     [InlineData("User ID" + "=admin;")]
+    [InlineData("PASSWORD" + " = N'abc123',")]
     [InlineData("C:" + @"\Users\someone")]
     public void Patterns_RejectLiteralValues(string content) =>
         Assert.Contains(ForbiddenPatterns, pattern => Matches(content, pattern));
@@ -65,6 +69,7 @@ public sealed class VersionedFilesTests
     [InlineData("MSSQL_SA_PASSWORD" + "=\r\n")]
     [InlineData("MSSQL_SA_PASSWORD" + ": ${MSSQL_SA_PASSWORD:?defina o valor}")]
     [InlineData("User ID" + "=sa;")]
+    [InlineData("PASSWORD" + " = N'$(APP_SECRET)', CHECK_POLICY = ON")]
     public void Patterns_AcceptVariableMarkers(string content) =>
         Assert.DoesNotContain(ForbiddenPatterns, pattern => Matches(content, pattern));
 

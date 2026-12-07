@@ -1,7 +1,11 @@
+using Identity.Application.Accounts;
+using Identity.Infrastructure.Accounts;
+using Identity.Infrastructure.Passwords;
 using Identity.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Identity.Infrastructure;
@@ -23,7 +27,8 @@ public static class DependencyInjection
             throw new InvalidOperationException($"Configuração obrigatória ausente: ConnectionStrings:{ConnectionStringName}");
         }
 
-        services.AddDbContext<AuthDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddDbContext<AuthDbContext>(options => options.UseAuthDatabase(connectionString));
+        services.AddAccounts();
         services.AddHealthChecks().AddDbContextCheck<AuthDbContext>(DatabaseCheckName, tags: [ReadinessTag]);
         services.Configure<HealthCheckServiceOptions>(options =>
         {
@@ -32,6 +37,25 @@ public static class DependencyInjection
                 registration.Timeout = DatabaseCheckTimeout;
             }
         });
+
+        return services;
+    }
+
+    public static IServiceCollection AddAccounts(this IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<CommonPasswords>();
+        services.AddScoped<IPasswordHasher<Account>, Argon2idPasswordHasher>();
+        services.AddScoped<IPasswordValidator<Account>, AccountPasswordValidator>();
+        services
+            .AddIdentityCore<Account>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+                options.User.AllowedUserNameCharacters = string.Empty;
+                options.Lockout.AllowedForNewUsers = true;
+            })
+            .AddEntityFrameworkStores<AuthDbContext>();
+        services.AddScoped<IAccountCreator, AccountCreator>();
 
         return services;
     }

@@ -4,16 +4,17 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 0: fundação. A solução .NET compila, testa e sobe localmente com verificação de saúde, HTTPS e verificação contínua; ainda não há contas nem login.
+Fase 1: contas. A solução guarda contas ligadas a uma organização, com senha em Argon2id; ainda não há endpoints de registro e login.
 
 ## Como rodar
 
 Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na raiz do repositório, na mesma janela.
 
-1. Crie `deploy/.env` com uma senha local para o banco (o arquivo fica fora do Git; o modelo é `deploy/.env.example`):
+1. Crie `deploy/.env` com duas senhas locais, uma do administrador do banco e outra da aplicação (o arquivo fica fora do Git; o modelo é `deploy/.env.example`). Se o arquivo já existir sem `AUTH_APP_PASSWORD`, o comando só acrescenta essa linha:
 
    ```powershell
    if (-not (Test-Path deploy/.env)) { $nova = 'Sa-' + [guid]::NewGuid().ToString('N'); Set-Content deploy/.env "MSSQL_SA_PASSWORD=$nova" -Encoding ascii }
+   if (-not (Select-String -Quiet 'AUTH_APP_PASSWORD' deploy/.env)) { $nova = 'App-' + [guid]::NewGuid().ToString('N'); Add-Content deploy/.env "AUTH_APP_PASSWORD=$nova" -Encoding ascii }
    ```
 
 2. Suba o SQL Server (`127.0.0.1:14333`) e a caixa de e-mail de teste (`http://127.0.0.1:8025`, SMTP em `127.0.0.1:1025`):
@@ -22,28 +23,37 @@ Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na
    docker compose -f deploy/docker-compose.yml up -d --wait
    ```
 
-3. Crie o banco vazio:
+3. Crie o banco e o login restrito da aplicação:
 
    ```powershell
-   docker compose -f deploy/docker-compose.yml exec sqlserver bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q ''CREATE DATABASE SistemaAutenticacao'''
+   $config = Get-Content -Raw deploy/.env | ConvertFrom-StringData
+   $login = 'sistema_autenticacao_app'
+   $senhaAdmin = $config.MSSQL_SA_PASSWORD
+   $senhaApp = $config.AUTH_APP_PASSWORD
+   $env:AUTH_APP_PASSWORD = $senhaApp
+   docker compose -f deploy/docker-compose.yml exec -e AUTH_APP_PASSWORD sqlserver bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -I -f 65001 -v AUTH_DB=SistemaAutenticacao AUTH_APP_LOGIN=sistema_autenticacao_app -i /opt/sql/criar-banco.sql'
+   Remove-Item Env:AUTH_APP_PASSWORD
    ```
 
-4. Guarde a string de conexão fora do repositório (`TrustServerCertificate` só serve para o ambiente local):
+4. Aplique a migração com a conexão administrativa (a API nunca altera o esquema; `TrustServerCertificate` só serve para o ambiente local):
 
    ```powershell
-   $senha = (Get-Content -Raw deploy/.env | ConvertFrom-StringData).MSSQL_SA_PASSWORD
-   $conexao = "Server=127.0.0.1,14333;Database=SistemaAutenticacao;User ID=sa;Password=$senha;TrustServerCertificate=True"
+   $env:ConnectionStrings__IdentityAdmin = "Server=127.0.0.1,14333;Database=SistemaAutenticacao;User ID=sa;Password=$senhaAdmin;TrustServerCertificate=True"
+   dotnet tool restore
+   dotnet ef database update --project src/Identity.Infrastructure --startup-project src/Identity.Api
+   ```
+
+5. Guarde a string de conexão da aplicação fora do repositório e teste:
+
+   ```powershell
+   $conexao = "Server=127.0.0.1,14333;Database=SistemaAutenticacao;User ID=$login;Password=$senhaApp;TrustServerCertificate=True"
    dotnet user-secrets set "ConnectionStrings:Identity" $conexao --project src/Identity.Api
-   ```
-
-   Fora do desenvolvimento, use a variável de ambiente `ConnectionStrings__Identity`.
-
-5. Teste:
-
-   ```powershell
    $env:ConnectionStrings__Identity = $conexao
    dotnet test SistemaAutenticacao.slnx
+   Remove-Item Env:ConnectionStrings__IdentityAdmin, Env:ConnectionStrings__Identity
    ```
+
+   Os testes de banco criam e apagam bancos temporários com a conexão de `ConnectionStrings__IdentityAdmin`; sem a variável, usam o SQL Server do Compose com a senha de `deploy/.env`. Fora do desenvolvimento, a aplicação recebe a conexão pela variável de ambiente `ConnectionStrings__Identity`.
 
 6. Confie no certificado de desenvolvimento (uma vez; o Windows pede confirmação) e suba a API:
 
