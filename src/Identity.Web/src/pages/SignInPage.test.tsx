@@ -1,0 +1,142 @@
+import { act, fireEvent, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { antiforgery, deferredReply, fakeApi, noContent, problem } from '../test/fakeApi'
+import { renderPortal } from '../test/renderPortal'
+
+const email = 'pessoa@exemplo.test'
+const secret = 'Valor!Secreto1'
+const account = { status: 200, body: { email, administrador: false } }
+
+function fillForm() {
+  fireEvent.change(screen.getByLabelText('E-mail'), { target: { value: email } })
+  fireEvent.change(screen.getByLabelText('Senha'), { target: { value: secret } })
+}
+
+const submitButton = () => screen.getByRole('button', { name: /Entrar|Enviando|Aguarde/ })
+
+describe('sign in page', () => {
+  it('signs in and shows the account', async () => {
+    const api = fakeApi(antiforgery, noContent, account)
+    const { user, router } = renderPortal('/entrar')
+
+    await user.type(screen.getByLabelText('E-mail'), email)
+    await user.type(screen.getByLabelText('Senha'), secret)
+    await user.click(submitButton())
+
+    expect(await screen.findByText(email)).toBeTruthy()
+    expect(router.state.location.pathname).toBe('/')
+    expect(api.calls()).toEqual(['GET /api/v1/sessao/antiforgery', 'POST /api/v1/sessao', 'GET /api/v1/sessao'])
+    expect(JSON.stringify([Object.entries(window.localStorage), Object.entries(window.sessionStorage)])).not.toContain(secret)
+    expect(document.title).not.toContain(email)
+  })
+
+  it.each(['/entrar?next=https://exemplo.invalid', '/entrar?returnUrl=//exemplo.invalid', '/entrar#/\\exemplo.invalid'])(
+    'always goes to the home page after signing in from %s',
+    async (entry) => {
+      fakeApi(antiforgery, noContent, account)
+      const { user, router } = renderPortal(entry)
+
+      fillForm()
+      await user.click(submitButton())
+
+      expect(await screen.findByText(email)).toBeTruthy()
+      expect(router.state.location.pathname).toBe('/')
+    },
+  )
+
+  it('shows the same message for refused credentials and keeps what was typed', async () => {
+    fakeApi(antiforgery, problem(401, ['credenciais_invalidas']))
+    const { user } = renderPortal('/entrar')
+
+    fillForm()
+    await user.click(submitButton())
+
+    expect((await screen.findByRole('alert')).textContent).toContain('E-mail ou senha incorretos.')
+    expect(screen.getByLabelText<HTMLInputElement>('E-mail').value).toBe(email)
+  })
+
+  it('ignores a second submission while the first one is running', async () => {
+    const first = deferredReply()
+    const api = fakeApi(first.reply)
+    const { user } = renderPortal('/entrar')
+
+    fillForm()
+    await user.click(submitButton())
+    await user.click(submitButton())
+
+    expect(submitButton().textContent).toBe('Enviando…')
+    expect(submitButton().getAttribute('aria-disabled')).toBe('true')
+    expect(api.sent).toHaveLength(1)
+    await act(async () => {
+      first.resolve(problem(500, []))
+      await first.reply
+    })
+  })
+
+  it('waits for the time given by the server and never retries by itself', async () => {
+    vi.useFakeTimers()
+    const api = fakeApi(problem(429, ['muitos_pedidos'], { 'Retry-After': '60' }))
+    renderPortal('/entrar')
+    fillForm()
+
+    await act(async () => {
+      fireEvent.click(submitButton())
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(screen.getByRole('alert').textContent).toBe('Muitas tentativas. Aguarde 1 minuto.')
+    expect(submitButton().textContent).toBe('Aguarde 60 s')
+    fireEvent.click(submitButton())
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+
+    expect(submitButton().textContent).toBe('Entrar')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(api.sent).toHaveLength(1)
+  })
+
+  it('validates the fields before calling the server', async () => {
+    const api = fakeApi()
+    const { user } = renderPortal('/entrar')
+
+    await user.click(submitButton())
+    expect(screen.getByRole('alert').textContent).toBe('Informe um e-mail válido.')
+
+    await user.type(screen.getByLabelText('E-mail'), email)
+    await user.click(submitButton())
+
+    expect(screen.getByRole('alert').textContent).toBe('Informe a senha.')
+    expect(api.sent).toHaveLength(0)
+  })
+
+  it('posts through script only and hides the password again after submitting', async () => {
+    fakeApi(antiforgery, problem(401, ['credenciais_invalidas']))
+    const { user, container } = renderPortal('/entrar')
+    fillForm()
+
+    await user.click(screen.getByRole('button', { name: 'Mostrar senha' }))
+    expect(screen.getByLabelText('Senha').getAttribute('type')).toBe('text')
+    await user.click(submitButton())
+    await screen.findByRole('alert')
+
+    expect(screen.getByLabelText('Senha').getAttribute('type')).toBe('password')
+    expect(container.querySelector('form')?.getAttribute('method')).toBe('post')
+    expect(screen.getByLabelText('Senha').getAttribute('autocomplete')).toBe('current-password')
+    expect(screen.getByLabelText('E-mail').getAttribute('autocomplete')).toBe('username')
+  })
+
+  it('never renders text sent by the server', async () => {
+    const markup = '<img src=x onerror=alert(1)>'
+    fakeApi({ status: 400, body: { title: markup, detail: markup, traceId: markup, codigos: [markup] } })
+    const { user, container } = renderPortal('/entrar')
+
+    fillForm()
+    await user.click(submitButton())
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Algo deu errado. Tente de novo em instantes.')
+    expect(container.textContent).not.toContain('onerror')
+    expect(container.querySelector('img[src="x"]')).toBeNull()
+  })
+})
