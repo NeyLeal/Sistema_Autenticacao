@@ -1,12 +1,17 @@
 using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Application.Limits;
+using Identity.Application.Recovery;
 using Identity.Application.Registrations;
+using Identity.Application.Sessions;
 using Identity.Infrastructure.Accounts;
 using Identity.Infrastructure.Email;
+using Identity.Infrastructure.Maintenance;
 using Identity.Infrastructure.Passwords;
 using Identity.Infrastructure.Persistence;
+using Identity.Infrastructure.Recovery;
 using Identity.Infrastructure.Registrations;
+using Identity.Infrastructure.Sessions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,6 +41,9 @@ public static class DependencyInjection
         services.AddDbContext<AuthDbContext>(options => options.UseAuthDatabase(connectionString));
         services.AddAccounts();
         services.AddRegistrations(configuration);
+        services.AddSessions();
+        services.AddPasswordRecovery();
+        services.AddHostedService<ExpiredRecordsCleanup>();
         services.AddHealthChecks().AddDbContextCheck<AuthDbContext>(DatabaseCheckName, tags: [ReadinessTag]);
         services.Configure<HealthCheckServiceOptions>(options =>
         {
@@ -92,22 +100,48 @@ public static class DependencyInjection
         services.AddSingleton<IRegistrationInbox>(provider => provider.GetRequiredService<RegistrationInbox>());
         services.AddSingleton(provider => new AccountMessages(
             new Uri(provider.GetRequiredService<IOptions<RegistrationOptions>>().Value.PublicOrigin!)));
-        services.AddSingleton(provider =>
-        {
-            var options = provider.GetRequiredService<IOptions<RegistrationOptions>>().Value;
-
-            return new RecipientLimit(new BoundedWindowCounter(
-                options.EmailsPerHourPerRecipient,
-                TimeSpan.FromHours(1),
-                options.TrackedRecipients,
-                provider.GetRequiredService<TimeProvider>()));
-        });
+        services.AddSingleton(CreateRecipientLimit);
         services.AddScoped<IPendingRegistrationStore, PendingRegistrationStore>();
         services.AddScoped<RequestRegistration>();
         services.AddScoped<ProcessRegistration>();
         services.AddScoped<ConfirmAccount>();
         services.AddScoped<InviteAdministrator>();
         services.AddHostedService<RegistrationDispatcher>();
-        services.AddHostedService<PendingRegistrationCleanup>();
     }
+
+    private static void AddSessions(this IServiceCollection services)
+    {
+        services.AddSingleton(DecoyPasswordHash.Create());
+        services.AddScoped<IPasswordVerifier, PasswordVerifier>();
+        services.AddScoped<ISignInStore, SignInStore>();
+        services.AddScoped<ISessionStore, SessionStore>();
+        services.AddScoped<SignIn>();
+    }
+
+    private static void AddPasswordRecovery(this IServiceCollection services)
+    {
+        services.AddSingleton<RecoveryInbox>();
+        services.AddSingleton<IRecoveryInbox>(provider => provider.GetRequiredService<RecoveryInbox>());
+        services.AddScoped<IPasswordResetStore, PasswordResetStore>();
+        services.AddScoped<RequestPasswordRecovery>();
+        services.AddScoped<ResetPassword>();
+        services.AddSingleton(provider => new RecoveryRecipientLimit(CreateRecipientLimit(provider)));
+        services.AddScoped(provider => ActivatorUtilities.CreateInstance<ProcessRecoveryMail>(
+            provider,
+            provider.GetRequiredService<RecoveryRecipientLimit>().Limit));
+        services.AddHostedService<RecoveryDispatcher>();
+    }
+
+    private static RecipientLimit CreateRecipientLimit(IServiceProvider provider)
+    {
+        var options = provider.GetRequiredService<IOptions<RegistrationOptions>>().Value;
+
+        return new RecipientLimit(new BoundedWindowCounter(
+            options.EmailsPerHourPerRecipient,
+            TimeSpan.FromHours(1),
+            options.TrackedRecipients,
+            provider.GetRequiredService<TimeProvider>()));
+    }
+
+    private sealed record RecoveryRecipientLimit(RecipientLimit Limit);
 }

@@ -35,6 +35,33 @@ public sealed class VersionedFilesTests
         Assert.Empty(violations);
     }
 
+    [Fact]
+    public void VersionedFiles_DoNotContainSessionKeys()
+    {
+        var violations = VersionedFiles().Where(file =>
+            file.Split('/').Contains("data-protection-keys")
+            || Regex.IsMatch(Path.GetFileName(file), @"^key-[0-9a-f-]{36}\.xml$")
+            || File.ReadAllText(Path.Combine(Repository.Root, file)).Contains("<master" + "Key", StringComparison.Ordinal));
+
+        Assert.Empty(violations);
+    }
+
+    [Theory]
+    [InlineData("data-protection-keys/anything.txt")]
+    [InlineData("src/key-00000000-0000-0000-0000-000000000000.xml")]
+    public void SessionKeyFiles_AreIgnored(string file)
+    {
+        var start = new ProcessStartInfo("git", ["check-ignore", "--no-index", "-q", file])
+        {
+            WorkingDirectory = Repository.Root
+        };
+
+        using var git = Process.Start(start)!;
+        git.WaitForExit();
+
+        Assert.Equal(0, git.ExitCode);
+    }
+
     [Theory]
     [InlineData(".github/workflows/ci.yml")]
     [InlineData("deploy/docker-compose.yml")]

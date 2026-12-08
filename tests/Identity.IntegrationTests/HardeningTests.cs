@@ -36,7 +36,7 @@ public sealed class HardeningTests
     [InlineData("/unknown")]
     [InlineData("/openapi/v1.json")]
     [InlineData("/swagger")]
-    public async Task Production_UnmappedRoute_ReturnsNotFoundWithoutInternals(string path)
+    public async Task Production_UnmappedRoute_IsDeniedWithoutInternals(string path)
     {
         await using var factory = new ApiFactory(ApiFactory.UnreachableConnectionString);
         using var client = factory.CreateClient();
@@ -44,7 +44,7 @@ public sealed class HardeningTests
         using var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("   at ", body, StringComparison.Ordinal);
     }

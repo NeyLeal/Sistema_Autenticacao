@@ -20,3 +20,5 @@ secrets.json
 appsettings.Development.json
 deploy/.env*
 !deploy/.env.example
+data-protection-keys/
+key-*.xml

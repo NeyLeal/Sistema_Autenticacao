@@ -68,6 +68,33 @@ namespace Identity.Infrastructure.Persistence.Migrations
                     b.ToTable("OrganizationMemberships", "auth");
                 });
 
+            modelBuilder.Entity("Identity.Domain.Recovery.PasswordResetToken", b =>
+                {
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.HasKey("AccountId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("PasswordResetTokens", "auth");
+                });
+
             modelBuilder.Entity("Identity.Domain.Registrations.PendingRegistration", b =>
                 {
                     b.Property<string>("NormalizedEmail")
@@ -105,6 +132,36 @@ namespace Identity.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_PendingRegistrations_Kind", "[Kind] IN (0, 1)");
                         });
+                });
+
+            modelBuilder.Entity("Identity.Domain.Sessions.AccountSession", b =>
+                {
+                    b.Property<byte[]>("TokenHash")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("LastUsedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("TokenHash");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("LastUsedAt");
+
+                    b.ToTable("Sessions", "auth");
                 });
 
             modelBuilder.Entity("Identity.Infrastructure.Accounts.Account", b =>
@@ -271,6 +328,24 @@ namespace Identity.Infrastructure.Persistence.Migrations
                     b.HasOne("Identity.Domain.Organizations.Organization", null)
                         .WithMany()
                         .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Identity.Domain.Recovery.PasswordResetToken", b =>
+                {
+                    b.HasOne("Identity.Infrastructure.Accounts.Account", null)
+                        .WithOne()
+                        .HasForeignKey("Identity.Domain.Recovery.PasswordResetToken", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Identity.Domain.Sessions.AccountSession", b =>
+                {
+                    b.HasOne("Identity.Infrastructure.Accounts.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

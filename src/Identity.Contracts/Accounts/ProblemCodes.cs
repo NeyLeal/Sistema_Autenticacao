@@ -17,4 +17,6 @@ public static class ProblemCodes
     public const string PasswordRejected = "senha_recusada";
     public const string TooManyRequests = "muitos_pedidos";
     public const string Busy = "servico_ocupado";
+    public const string InvalidCredentials = "credenciais_invalidas";
+    public const string InvalidAntiforgery = "antifalsificacao_invalida";
 }

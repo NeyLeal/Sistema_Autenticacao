@@ -6,6 +6,7 @@ using Identity.Application.Accounts;
 using Identity.Domain.Accounts;
 using Identity.Domain.Organizations;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
 using Identity.Infrastructure.Accounts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -141,7 +142,7 @@ public sealed class RegistrationFlowTests(DatabaseFixture database) : IClassFixt
         var hashes = host.Hasher.Hashes;
         string?[] tokens =
         [
-            null, string.Empty, ConfirmationToken.Generate(), used[..42], used + "A", used[..42] + "+",
+            null, string.Empty, OpaqueToken.Generate(), used[..42], used + "A", used[..42] + "+",
             used[..42] + "/", used[..42] + "=", used, replaced, deleted, taken, expired
         ];
         List<string> answers = [];

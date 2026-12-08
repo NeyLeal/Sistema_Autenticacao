@@ -4,9 +4,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Identity.Domain.Registrations;
+namespace Identity.Domain.Security;
 
-public static class ConfirmationToken
+public static class OpaqueToken
 {
     public const int SecretLength = 32;
     public const int EncodedLength = 43;

@@ -1,16 +1,19 @@
+using Identity.Application.Recovery;
 using Identity.Application.Registrations;
+using Identity.Application.Sessions;
+using Identity.Infrastructure.Registrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Identity.Infrastructure.Registrations;
+namespace Identity.Infrastructure.Maintenance;
 
-internal sealed partial class PendingRegistrationCleanup(
+internal sealed partial class ExpiredRecordsCleanup(
     IServiceScopeFactory scopes,
     IOptions<RegistrationOptions> options,
     TimeProvider clock,
-    ILogger<PendingRegistrationCleanup> logger) : BackgroundService
+    ILogger<ExpiredRecordsCleanup> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -28,8 +31,11 @@ internal sealed partial class PendingRegistrationCleanup(
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var store = scope.ServiceProvider.GetRequiredService<IPendingRegistrationStore>();
-            await store.DeleteExpiredAsync(clock.GetUtcNow(), stoppingToken);
+            var services = scope.ServiceProvider;
+            var now = clock.GetUtcNow();
+            await services.GetRequiredService<IPendingRegistrationStore>().DeleteExpiredAsync(now, stoppingToken);
+            await services.GetRequiredService<ISessionStore>().DeleteExpiredAsync(now, stoppingToken);
+            await services.GetRequiredService<IPasswordResetStore>().DeleteExpiredAsync(now, stoppingToken);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
@@ -37,6 +43,6 @@ internal sealed partial class PendingRegistrationCleanup(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Falha na limpeza de pedidos vencidos: {Failure}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Falha na limpeza de registros vencidos: {Failure}")]
     private static partial void LogCleanupFailure(ILogger logger, string failure);
 }

@@ -1,5 +1,6 @@
 using Identity.Application.Accounts;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
 
 namespace Identity.Application.Registrations;
 
@@ -36,7 +37,7 @@ public sealed class ConfirmAccount(
         string? password,
         CancellationToken cancellationToken)
     {
-        if (!ConfirmationToken.TryHash(token, out var hash))
+        if (!OpaqueToken.TryHash(token, out var hash))
         {
             return ConfirmationResult.InvalidLink;
         }

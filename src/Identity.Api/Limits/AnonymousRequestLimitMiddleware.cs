@@ -24,12 +24,18 @@ internal sealed class AnonymousRequestLimitMiddleware(
 
     public Task InvokeAsync(HttpContext context)
     {
-        if (context.GetEndpoint()?.Metadata.GetMetadata<AnonymousRequestLimit>() is null)
+        var metadata = context.GetEndpoint()?.Metadata;
+        var limited = metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
+
+        if (limited || metadata?.GetMetadata<NoStoreResponse>() is not null)
+        {
+            context.Response.Headers[HeaderNames.CacheControl] = NoStore;
+        }
+
+        if (!limited)
         {
             return next(context);
         }
-
-        context.Response.Headers[HeaderNames.CacheControl] = NoStore;
 
         if (_counter.TryAcquire(ClientAddressPartition.From(context.Connection.RemoteIpAddress)))
         {
