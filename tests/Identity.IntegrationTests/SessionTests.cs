@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Identity.Application.Accounts;
@@ -296,28 +297,121 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
         Assert.DoesNotContain(Browser.SessionCookie, deleted.Cookies.Keys);
     }
 
-    [Theory]
-    [InlineData(AccountStatus.Disabled, false)]
-    [InlineData(AccountStatus.Active, true)]
-    public async Task Session_OfADisabledOrLockedAccount_IsRefused(AccountStatus status, bool locked)
+    [Fact]
+    public async Task Session_OfADisabledAccount_IsRefused()
     {
         await using var host = new RegistrationHost(database.ApplicationConnectionString);
-        var email = $"open-{status}@example.com";
-        await host.CreateAccountAsync(email);
+        await host.CreateAccountAsync("open-disabled@example.com");
         using var browser = host.CreateBrowser();
-        await browser.TrySignInAsync(email);
+        await browser.TrySignInAsync("open-disabled@example.com");
 
-        if (locked)
-        {
-            using var stranger = host.CreateBrowser();
-            await FailAsync(stranger, email, LockoutPolicy.MaximumFailures);
-        }
-        else
-        {
-            await SetStatusAsync(email, status);
-        }
+        await SetStatusAsync("open-disabled@example.com", AccountStatus.Disabled);
 
         Assert.Equal(HttpStatusCode.Unauthorized, await browser.SessionStatusAsync());
+    }
+
+    [Fact]
+    public async Task Lockout_FromAnotherBrowser_KeepsTheOpenSessionAndRefusesNewSignIns()
+    {
+        await using var host = new RegistrationHost(database.ApplicationConnectionString);
+        await host.CreateAccountAsync("kept@example.com");
+        using var owner = host.CreateBrowser();
+        using var stranger = host.CreateBrowser();
+        using var copy = host.CreateBrowser();
+        await owner.TrySignInAsync("kept@example.com");
+        using var unlocked = await owner.SendAsync(HttpMethod.Get, Browser.SessionPath);
+        var expected = await RegistrationHost.FingerprintAsync(unlocked);
+
+        await FailAsync(stranger, "kept@example.com", LockoutPolicy.MaximumFailures);
+        using var locked = await owner.SendAsync(HttpMethod.Get, Browser.SessionPath);
+        using var signIn = await stranger.SignInAsync("kept@example.com");
+
+        Assert.NotNull((await AccountAsync("kept@example.com")).LockoutEnd);
+        Assert.Equal(HttpStatusCode.OK, locked.StatusCode);
+        Assert.True(expected == await RegistrationHost.FingerprintAsync(locked));
+        Assert.Equal(HttpStatusCode.Unauthorized, signIn.StatusCode);
+        Assert.Equal(["credenciais_invalidas"], await RegistrationHost.CodesAsync(signIn));
+        copy.Cookies[Browser.SessionCookie] = owner.Cookies[Browser.SessionCookie];
+        Assert.Equal(HttpStatusCode.NoContent, await owner.SignOutAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, await copy.SessionStatusAsync());
+    }
+
+    [Fact]
+    public async Task Session_OfALockedAccount_StillExpiresWhenIdleAndAfterTwentyFourHours()
+    {
+        await using var host = new RegistrationHost(database.ApplicationConnectionString);
+        await host.CreateAccountAsync("aging@example.com");
+        using var idle = host.CreateBrowser();
+        using var busy = host.CreateBrowser();
+        await idle.TrySignInAsync("aging@example.com");
+        await busy.TrySignInAsync("aging@example.com");
+        await LockAsync("aging@example.com", host.Clock.GetUtcNow().AddDays(3));
+
+        for (var step = 0; step < 47; step++)
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(30));
+            Assert.Equal(HttpStatusCode.OK, await busy.SessionStatusAsync());
+
+            if (step == 2)
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, await idle.SessionStatusAsync());
+            }
+        }
+
+        host.Clock.Advance(TimeSpan.FromMinutes(30) + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await busy.SessionStatusAsync());
+    }
+
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("idle")]
+    [InlineData("expired")]
+    [InlineData("disabled")]
+    [InlineData("forged")]
+    public async Task Session_UnusableCookieOfALockedAccount_IsRefusedWithoutBeingRenewed(string kind)
+    {
+        await using var host = new RegistrationHost(database.ApplicationConnectionString);
+        var email = $"unusable-session-{kind}@example.com";
+        await host.CreateAccountAsync(email);
+        using var browser = host.CreateBrowser();
+        using var other = host.CreateBrowser();
+        await browser.TrySignInAsync(email);
+        await other.TrySignInAsync(email);
+        var cookie = browser.Cookies[Browser.SessionCookie];
+        await LockAsync(email, host.Clock.GetUtcNow().AddMinutes(15));
+        var account = await AccountAsync(email);
+        var past = host.Clock.GetUtcNow().AddMinutes(-61);
+
+        await using (var context = database.CreateAdministrativeContext())
+        {
+            switch (kind)
+            {
+                case "ended":
+                    Assert.Equal(HttpStatusCode.NoContent, await browser.SignOutAsync());
+                    break;
+                case "idle":
+                    await context.Sessions.Where(s => s.AccountId == account.Id).ExecuteUpdateAsync(
+                        setters => setters.SetProperty(s => s.LastUsedAt, past), TestContext.Current.CancellationToken);
+                    break;
+                case "expired":
+                    await context.Sessions.Where(s => s.AccountId == account.Id).ExecuteUpdateAsync(
+                        setters => setters.SetProperty(s => s.ExpiresAt, past), TestContext.Current.CancellationToken);
+                    break;
+                case "disabled":
+                    await SetStatusAsync(email, AccountStatus.Disabled);
+                    break;
+                default:
+                    cookie = Convert.ToHexString(RandomNumberGenerator.GetBytes(64));
+                    break;
+            }
+        }
+
+        var before = await LastUsesAsync(account.Id);
+        browser.Cookies[Browser.SessionCookie] = cookie;
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await browser.SessionStatusAsync());
+        Assert.Equal(before, await LastUsesAsync(account.Id));
     }
 
     [Fact]
@@ -464,6 +558,7 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
             database.ApplicationConnectionString, new() { ["DataProtection:KeysPath"] = value }));
 
         Assert.Contains("DataProtection:KeysPath", exception.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(value, exception.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -556,6 +651,25 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
 
         return await context.Users.AsNoTracking()
             .SingleAsync(account => account.Email == email, TestContext.Current.CancellationToken);
+    }
+
+    private async Task LockAsync(string email, DateTimeOffset until)
+    {
+        await using var context = database.CreateAdministrativeContext();
+        await context.Users.Where(account => account.Email == email).ExecuteUpdateAsync(
+            setters => setters.SetProperty(account => account.LockoutEnd, until),
+            TestContext.Current.CancellationToken);
+    }
+
+    private async Task<DateTimeOffset[]> LastUsesAsync(Guid accountId)
+    {
+        await using var context = database.CreateAdministrativeContext();
+
+        return await context.Sessions
+            .Where(session => session.AccountId == accountId)
+            .Select(session => session.LastUsedAt)
+            .Order()
+            .ToArrayAsync(TestContext.Current.CancellationToken);
     }
 
     private async Task SetStatusAsync(string email, AccountStatus status)

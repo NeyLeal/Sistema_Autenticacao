@@ -3,6 +3,7 @@ using System.Text;
 using Identity.Application.Accounts;
 using Identity.Infrastructure.Registrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Identity.IntegrationTests;
 
@@ -168,10 +169,15 @@ public sealed class AccountEndpointLimitTests(DatabaseFixture database) : IClass
     [InlineData("Smtp:Security", "None")]
     public void Startup_WithUnsafeEmailSettings_Fails(string key, string value)
     {
-        var exception = Assert.ThrowsAny<Exception>(() =>
+        var exception = Assert.Throws<OptionsValidationException>(() =>
             new RegistrationHost(database.ApplicationConnectionString, new() { [key] = value }));
 
-        Assert.Contains(key, exception.ToString(), StringComparison.Ordinal);
+        Assert.Contains(key, exception.Message, StringComparison.Ordinal);
+
+        if (value.Length > 0)
+        {
+            Assert.DoesNotContain(value, exception.ToString(), StringComparison.Ordinal);
+        }
     }
 
     private static async Task<HttpStatusCode> PostAsync(RegistrationHost host, string path, HttpContent content)

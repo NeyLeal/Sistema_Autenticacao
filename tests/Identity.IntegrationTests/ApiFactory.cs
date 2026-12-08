@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Identity.IntegrationTests;
@@ -20,6 +21,18 @@ internal sealed class ApiFactory(string connectionString, string environment = "
     public CapturingLoggerProvider Logs { get; } = new();
 
     public string KeysPath { get; } = Path.Combine(Path.GetTempPath(), $"auth-tests-{Guid.NewGuid():N}");
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.ConfigureServices(services => services.AddSingleton<IHostLifetime>(new GatedLifetime(observed.Task)));
+        var host = builder.Build();
+        var starting = host.StartAsync();
+        observed.SetResult();
+        starting.GetAwaiter().GetResult();
+
+        return host;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -46,6 +59,13 @@ internal sealed class ApiFactory(string connectionString, string environment = "
         {
             Directory.Delete(KeysPath, recursive: true);
         }
+    }
+
+    private sealed class GatedLifetime(Task observed) : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => observed.WaitAsync(cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FailingEndpointFilter : IStartupFilter
