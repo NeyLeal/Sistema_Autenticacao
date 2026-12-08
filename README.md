@@ -4,7 +4,7 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor e a recuperação de senha. O portal ainda não existe.
+Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor e a recuperação de senha. O portal web (`src/Identity.Web`) usa essas rotas e, por enquanto, roda só no desenvolvimento.
 
 ## Como rodar
 
@@ -64,9 +64,49 @@ Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na
 
 7. Confira `https://localhost:5443/health/live` (processo no ar) e `https://localhost:5443/health/ready` (banco acessível). `http://localhost:5080` redireciona para HTTPS.
 
+### Portal web
+
+Requisitos: Node.js 24.15 ou mais novo, com a API no ar em `https://localhost:5443`.
+
+1. Exporte o certificado de desenvolvimento para fora do repositório (gera `portal.pem` e `portal.key`; a chave fica sem senha, então não copie esses arquivos para outro lugar):
+
+   ```powershell
+   $pasta = Join-Path $env:LOCALAPPDATA 'sistema-autenticacao'
+   New-Item -ItemType Directory -Force $pasta | Out-Null
+   dotnet dev-certs https --export-path (Join-Path $pasta 'portal.pem') --format PEM --no-password
+   $env:PORTAL_CERT_PATH = Join-Path $pasta 'portal.pem'
+   $env:PORTAL_KEY_PATH = Join-Path $pasta 'portal.key'
+   ```
+
+2. Instale e suba o portal em `https://localhost:5173`. Ele encaminha `/api` para a API, na mesma origem:
+
+   ```powershell
+   npm --prefix src/Identity.Web ci
+   npm --prefix src/Identity.Web run dev
+   ```
+
+3. Para conferir: `npm --prefix src/Identity.Web run lint`, `run typecheck`, `run test` e `run build`. O `run preview` serve o build em `https://localhost:4173` com a política de conteúdo restrita.
+
+Os testes de ponta a ponta (`tests/Identity.E2E`) usam o Microsoft Edge já instalado, o portal em `preview` e a API ligada ao Compose. Faça o build antes e suba a API com um limite alto, para os fluxos não esbarrarem nele:
+
+```powershell
+$env:RateLimits__RequestsPerMinutePerAddress = '1000'
+$env:Registration__PublicOrigin = 'https://localhost:4173'
+dotnet run --project src/Identity.Api --no-launch-profile --urls https://localhost:5443
+```
+
+Esse modo sem perfil também precisa de `ASPNETCORE_ENVIRONMENT=Development`, `Smtp__Host=127.0.0.1`, `Smtp__Port=1025`, `Smtp__Security=None` e `Smtp__Sender`, com os valores de `src/Identity.Api/Properties/launchSettings.json`. Em outra janela, com `PORTAL_CERT_PATH` e `PORTAL_KEY_PATH` definidas:
+
+```powershell
+npm --prefix tests/Identity.E2E ci
+npm --prefix tests/Identity.E2E test
+```
+
+O teste do limite de pedidos só roda com `PORTAL_E2E_LIMITE=1` e a API no limite padrão. As capturas de tela só são gravadas quando `PORTAL_E2E_CAPTURAS` aponta para uma pasta fora do repositório.
+
 ### Registro, confirmação e convite
 
-Com a API no ar, peça o registro, abra a caixa de teste em `http://127.0.0.1:8025`, copie o código que vem depois de `#token=` no link e confirme (a página do link ainda não existe):
+Com a API no ar, peça o registro, abra a caixa de teste em `http://127.0.0.1:8025`, copie o código que vem depois de `#token=` no link e confirme (com o portal no ar, basta abrir o link):
 
 ```powershell
 Invoke-RestMethod https://localhost:5443/api/v1/contas/registro -Method Post -ContentType 'application/json' -Body (@{ email = 'pessoa@example.com' } | ConvertTo-Json)

@@ -8,7 +8,7 @@
       "applicationUrl": "https://localhost:5443;http://localhost:5080",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "Registration__PublicOrigin": "https://localhost:5443",
+        "Registration__PublicOrigin": "https://localhost:5173",
         "Smtp__Host": "127.0.0.1",
         "Smtp__Port": "1025",
         "Smtp__Security": "None",

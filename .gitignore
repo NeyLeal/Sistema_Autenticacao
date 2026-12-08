@@ -5,6 +5,9 @@ obj/
 *.user
 *.suo
 TestResults/
+test-results/
+playwright-report/
+blob-report/
 coverage/
 node_modules/
 dist/
