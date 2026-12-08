@@ -39,12 +39,18 @@ describe('home page', () => {
     expect(api.sent).toHaveLength(2)
   })
 
-  it('signs out and does not show the account again without a new answer', async () => {
-    const api = fakeApi(account(), antiforgery, noContent, { status: 401 })
+  it.each(['at once', 'late'])('signs out answered %s and does not show the account again without a new answer', async (when) => {
+    const signedOut = deferredReply()
+    const api = fakeApi(account(), antiforgery, signedOut.reply, { status: 401 })
     const { user, router } = renderPortal('/')
+    if (when === 'at once') {
+      signedOut.resolve(noContent)
+    }
 
     await user.click(await screen.findByRole('button', { name: 'Sair' }))
-    expect((await screen.findByRole('status')).textContent).toBe('Você saiu da sua conta.')
+    signedOut.resolve(noContent)
+    expect(await screen.findByText('Você saiu da sua conta.')).toBeTruthy()
+    expect(api.sent).toHaveLength(3)
 
     await router.navigate('/')
     await waitFor(() => {

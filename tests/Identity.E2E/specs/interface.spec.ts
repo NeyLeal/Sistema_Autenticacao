@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { createAccount, limitRun, newAddress, newSecret, signIn } from '../support/portal'
+import { createAccount, expectFieldError, limitRun, newAddress, newSecret, signIn } from '../support/portal'
 
 test.skip(limitRun, 'needs the high request limit')
 
@@ -21,7 +21,9 @@ async function inspect(page: Page, name: string) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
     const { violations } = await new AxeBuilder({ page }).analyze()
-    const blocking = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')
+    const blocking = violations.filter(
+      ({ id, impact }) => id === 'aria-allowed-role' || impact === 'serious' || impact === 'critical',
+    )
     expect(blocking.map(({ id }) => `${name} ${colorScheme} ${id}`)).toEqual([])
 
     for (const width of widths) {
@@ -54,7 +56,8 @@ test('the account page and the form errors are accessible and fit every width', 
   await inspect(page, 'conta-pronta')
 
   await page.getByRole('button', { name: 'Entrar' }).click()
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expectFieldError(page, 'E-mail', 'Informe um e-mail válido.')
+  await expect(page.getByRole('status')).toHaveCount(0)
   await inspect(page, 'entrar-erro')
 
   await signIn(page, address, secret)

@@ -1,4 +1,6 @@
 import { useId, type ReactNode, type Ref } from 'react'
+import { useFocusedFieldAnnouncement } from '../hooks/useFocusedFieldAnnouncement'
+import { FieldAnnouncement } from './FieldAnnouncement'
 import { errorTextStyle, focusRing, inputStyle } from './styles'
 
 interface PasswordFieldProps {
@@ -10,15 +12,17 @@ interface PasswordFieldProps {
   visible: boolean
   onToggle: () => void
   errors: readonly string[]
+  attempt: object
   hint?: ReactNode
 }
 
 export function PasswordField(props: PasswordFieldProps) {
-  const { ref, label, value, onChange, autoComplete, visible, onToggle, errors, hint } = props
+  const { ref, label, value, onChange, autoComplete, visible, onToggle, errors, attempt, hint } = props
   const id = useId()
   const errorId = `${id}-error`
   const hintId = `${id}-hint`
   const invalid = errors.length > 0
+  const announcementRef = useFocusedFieldAnnouncement(id, errors.join(' '), attempt)
   const describedBy = [invalid ? errorId : null, hint === undefined ? null : hintId].filter(Boolean).join(' ')
 
   return (
@@ -55,12 +59,13 @@ export function PasswordField(props: PasswordFieldProps) {
         </button>
       </div>
       {invalid && (
-        <ul id={errorId} role="alert" className={errorTextStyle}>
+        <ul id={errorId} className={errorTextStyle}>
           {errors.map((error) => (
             <li key={error}>{error}</li>
           ))}
         </ul>
       )}
+      <FieldAnnouncement ref={announcementRef} />
       {hint !== undefined && (
         <div id={hintId} className="pt-1 text-sm text-slate-700 dark:text-slate-300">
           {hint}

@@ -111,6 +111,7 @@ function TokenPasswordForm(props: TokenPasswordPageProps) {
             setVisible(!visible)
           }}
           errors={feedback.passwordErrors}
+          attempt={feedback}
           hint={<PasswordRules />}
         />
         <SubmitButton label={submitLabel} pending={pending} remainingSeconds={remainingSeconds} />

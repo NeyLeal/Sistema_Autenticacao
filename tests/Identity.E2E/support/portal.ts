@@ -90,6 +90,14 @@ export async function storedText(page: Page): Promise<string> {
   )
 }
 
+export async function expectFieldError(page: Page, label: string, message: string) {
+  const field = page.getByLabel(label, { exact: true })
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(field).toHaveAccessibleDescription(new RegExp(message.replaceAll('.', '\\.')))
+  await expect(page.getByRole('alert')).toHaveCount(0)
+}
+
 export async function signIn(page: Page, address: string, secret: string) {
   await page.getByLabel('E-mail').fill(address)
   await page.getByLabel('Senha', { exact: true }).fill(secret)

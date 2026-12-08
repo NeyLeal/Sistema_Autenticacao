@@ -1,6 +1,7 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { fakeApi, problem } from '../test/fakeApi'
+import { afterAnnouncementDelay, announcements, expectFieldError } from '../test/fieldError'
 import { renderPortal } from '../test/renderPortal'
 
 const email = 'pessoa@exemplo.test'
@@ -32,8 +33,7 @@ describe.each([
 
     await submitEmail()
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Informe um e-mail válido.')
-    expect(screen.getByLabelText('E-mail').getAttribute('aria-invalid')).toBe('true')
+    await expectFieldError('E-mail', 'Informe um e-mail válido.')
   })
 
   it('shows the wait when the service is busy', async () => {
@@ -52,7 +52,46 @@ describe.each([
     await user.type(screen.getByLabelText('E-mail'), 'pessoa')
     await user.click(screen.getByRole('button', { name: buttonName }))
 
-    expect(screen.getByRole('alert').textContent).toBe('Informe um e-mail válido.')
+    await expectFieldError('E-mail', 'Informe um e-mail válido.')
     expect(api.sent).toHaveLength(0)
+  })
+
+  it('announces the error once, again on each attempt, when Enter is pressed in the field', async () => {
+    fakeApi()
+    const { user } = renderPortal(route)
+    const field = screen.getByLabelText('E-mail')
+    const added: string[] = []
+    const observer = new MutationObserver((records) => {
+      records
+        .filter(({ target }) => target instanceof Element && target.hasAttribute('aria-live'))
+        .forEach(({ addedNodes }) => {
+          addedNodes.forEach((node) => added.push(node.textContent ?? ''))
+        })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+
+    await user.type(field, 'pessoa{Enter}')
+    await afterAnnouncementDelay()
+    expect(added).toEqual(['Informe um e-mail válido.'])
+    expect(document.activeElement).toBe(field)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await user.type(field, '{Enter}')
+    await afterAnnouncementDelay()
+
+    expect(added).toEqual(['Informe um e-mail válido.', 'Informe um e-mail válido.'])
+    observer.disconnect()
+  })
+
+  it('announces a refusal from the server when the focus is still in the field', async () => {
+    fakeApi(problem(400, ['email_invalido']))
+    const { user } = renderPortal(route)
+
+    await user.type(screen.getByLabelText('E-mail'), `${email}{Enter}`)
+
+    await waitFor(() => {
+      expect(announcements()).toEqual(['Informe um e-mail válido.'])
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

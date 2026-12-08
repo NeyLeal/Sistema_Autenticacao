@@ -58,6 +58,7 @@ export function EmailRequestPage({ title, introduction, submitLabel, send }: Ema
               onChange={setEmail}
               autoComplete="email"
               error={feedback.emailError}
+              attempt={feedback}
             />
             <SubmitButton label={submitLabel} pending={pending} remainingSeconds={remainingSeconds} />
           </form>

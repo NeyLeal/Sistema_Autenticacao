@@ -1,4 +1,4 @@
-import { useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { signIn } from '../api/session'
 import { EmailField } from '../components/EmailField'
@@ -10,12 +10,15 @@ import { SubmitButton } from '../components/SubmitButton'
 import { looksLikeEmail } from '../feedback/email'
 import { invalidEmailMessage, missingPasswordMessage } from '../feedback/feedback'
 import { useFocusOnError } from '../hooks/useFocusOnError'
+import { useRedirectWhenSignedIn } from '../hooks/useRedirectWhenSignedIn'
 import { useSubmission } from '../hooks/useSubmission'
-import { noticeFrom } from './notices'
+import { arrivesSignedOut, noticeFrom } from './notices'
 
 export function SignInPage() {
   const navigate = useNavigate()
-  const notice = noticeFrom(useLocation().state)
+  const { state } = useLocation() as { state: unknown }
+  const [notice, setNotice] = useState(() => noticeFrom(state))
+  const [checksSession] = useState(() => !arrivesSignedOut(state))
   const [email, setEmail] = useState('')
   const [passwordText, setPasswordText] = useState('')
   const [visible, setVisible] = useState(false)
@@ -24,10 +27,20 @@ export function SignInPage() {
   const formErrorRef = useRef<HTMLDivElement>(null)
   const { pending, remainingSeconds, feedback, reject, submit } = useSubmission()
 
+  const keepOnThisPage = useRedirectWhenSignedIn(checksSession)
+
   useFocusOnError(feedback, { email: emailRef, password: passwordRef, form: formErrorRef })
+
+  useEffect(() => {
+    if (state !== null) {
+      void navigate('/entrar', { replace: true, state: null })
+    }
+  }, [state, navigate])
 
   function handleSubmit(event: SyntheticEvent) {
     event.preventDefault()
+    keepOnThisPage()
+    setNotice(null)
     setVisible(false)
     const address = email.trim()
 
@@ -61,6 +74,7 @@ export function SignInPage() {
           onChange={setEmail}
           autoComplete="username"
           error={feedback.emailError}
+          attempt={feedback}
         />
         <PasswordField
           ref={passwordRef}
@@ -73,6 +87,7 @@ export function SignInPage() {
             setVisible(!visible)
           }}
           errors={feedback.passwordErrors}
+          attempt={feedback}
         />
         <SubmitButton label="Entrar" pending={pending} remainingSeconds={remainingSeconds} />
       </form>

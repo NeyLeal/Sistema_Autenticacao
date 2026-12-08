@@ -1,5 +1,7 @@
 import { useId, type Ref } from 'react'
 import { longestEmail } from '../feedback/email'
+import { useFocusedFieldAnnouncement } from '../hooks/useFocusedFieldAnnouncement'
+import { FieldAnnouncement } from './FieldAnnouncement'
 import { errorTextStyle, inputStyle } from './styles'
 
 interface EmailFieldProps {
@@ -8,11 +10,13 @@ interface EmailFieldProps {
   onChange: (value: string) => void
   autoComplete: 'email' | 'username'
   error: string | null
+  attempt: object
 }
 
-export function EmailField({ ref, value, onChange, autoComplete, error }: EmailFieldProps) {
+export function EmailField({ ref, value, onChange, autoComplete, error, attempt }: EmailFieldProps) {
   const id = useId()
   const errorId = `${id}-error`
+  const announcementRef = useFocusedFieldAnnouncement(id, error ?? '', attempt)
 
   return (
     <div className="space-y-1">
@@ -39,10 +43,11 @@ export function EmailField({ ref, value, onChange, autoComplete, error }: EmailF
         className={inputStyle}
       />
       {error !== null && (
-        <p id={errorId} role="alert" className={errorTextStyle}>
+        <p id={errorId} className={errorTextStyle}>
           {error}
         </p>
       )}
+      <FieldAnnouncement ref={announcementRef} />
     </div>
   )
 }
