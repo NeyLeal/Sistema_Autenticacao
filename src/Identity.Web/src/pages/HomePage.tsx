@@ -9,7 +9,7 @@ import { SubmitButton } from '../components/SubmitButton'
 import { genericMessage } from '../feedback/feedback'
 import { useFocusOnError } from '../hooks/useFocusOnError'
 import { useSubmission } from '../hooks/useSubmission'
-import type { NoticeKey } from './notices'
+import { sessionEndedState, type NoticeKey } from './notices'
 
 type SessionState = { status: 'loading' } | { status: 'unavailable' } | { status: 'ready'; account: SessionResponse }
 
@@ -25,7 +25,7 @@ export function HomePage() {
   const leave = useCallback(
     (notice?: NoticeKey) => {
       setSession({ status: 'loading' })
-      void navigate('/entrar', { replace: true, state: notice === undefined ? null : { notice } })
+      void navigate('/entrar', { replace: true, state: notice === undefined ? sessionEndedState : { notice } })
     },
     [navigate],
   )

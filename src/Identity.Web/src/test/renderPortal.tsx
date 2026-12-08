@@ -5,11 +5,17 @@ import { RouterProvider } from 'react-router/dom'
 import { routes } from '../routes'
 import { captureLinkToken } from '../security/linkToken'
 
-export function renderPortal(entry: string) {
+interface RenderOptions {
+  state?: unknown
+  strict?: boolean
+}
+
+export function renderPortal(entry: string, { state = null, strict = false }: RenderOptions = {}) {
   window.history.replaceState(null, '', entry)
   captureLinkToken(window)
-  const router = createMemoryRouter(routes, { initialEntries: [window.location.pathname + window.location.search] })
-  const view = render(<RouterProvider router={router} />)
+  const { pathname, search, hash } = window.location
+  const router = createMemoryRouter(routes, { initialEntries: [{ pathname, search, hash, state }] })
+  const view = render(<RouterProvider router={router} />, { reactStrictMode: strict })
 
   return { ...view, router, user: userEvent.setup() }
 }

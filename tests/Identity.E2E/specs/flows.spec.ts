@@ -2,9 +2,11 @@ import { expect, test } from '@playwright/test'
 import {
   createAccount,
   emailedPath,
+  expectFieldError,
   limitRun,
   newAddress,
   newSecret,
+  previewOrigin,
   signIn,
   storedText,
   watchRequests,
@@ -19,6 +21,9 @@ test('registers, confirms, signs in, signs out and resets the password', async (
   const second = newSecret()
 
   await createAccount(page, address, first)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveCount(0)
 
   await signIn(page, address, first)
   await expect(page.getByText(address)).toBeVisible()
@@ -40,7 +45,7 @@ test('registers, confirms, signs in, signs out and resets the password', async (
   expect(await storedText(page)).not.toContain(token)
   await page.getByLabel('Nova senha').fill('curta')
   await page.getByRole('button', { name: 'Redefinir senha' }).click()
-  await expect(page.getByRole('alert')).toContainText('Use ao menos 8 caracteres.')
+  await expectFieldError(page, 'Nova senha', 'Use ao menos 8 caracteres.')
   await page.getByLabel('Nova senha').fill(second)
   await page.getByRole('button', { name: 'Redefinir senha' }).click()
   await expect(page.getByRole('status')).toContainText('Senha redefinida')
@@ -55,6 +60,29 @@ test('registers, confirms, signs in, signs out and resets the password', async (
     await expect(page.getByText(address)).toBeVisible()
     expect(new URL(page.url()).pathname).toBe('/')
   }
+
+  for (const hostile of ['?next=https://exemplo.test', '?returnUrl=//exemplo.test', '#next=/x']) {
+    await page.goto('/nao-existe')
+    await page.goto(`/entrar${hostile}`)
+    await expect(page.getByText(address)).toBeVisible()
+    expect(page.url()).toBe(`${previewOrigin}/`)
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'Página não encontrada' })).toBeVisible()
+  }
+
+  await page.evaluate(() => {
+    history.pushState({ usr: { next: 'https://exemplo.test' }, next: 'https://exemplo.test' }, '', '/entrar')
+  })
+  await page.reload()
+  await expect(page.getByText(address)).toBeVisible()
+  expect(page.url()).toBe(`${previewOrigin}/`)
+  expect(
+    await page.evaluate(async () => [
+      localStorage.length,
+      sessionStorage.length,
+      (await indexedDB.databases()).length,
+    ]),
+  ).toEqual([0, 0, 0])
 
   expect(watch.foreign()).toEqual([])
   expect(watch.violations).toEqual([])
