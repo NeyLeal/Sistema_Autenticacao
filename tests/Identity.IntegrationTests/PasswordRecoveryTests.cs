@@ -126,6 +126,8 @@ public sealed class PasswordRecoveryTests(DatabaseFixture database) : IClassFixt
             .SetProperty(a => a.AccessFailedCount, 5)
             .SetProperty(a => a.LockoutEnd, host.Clock.GetUtcNow().AddMinutes(15)));
         var token = await TokenAsync(host, "change@example.com");
+        Assert.Equal(HttpStatusCode.OK, await first.SessionStatusAsync());
+        Assert.Equal(HttpStatusCode.OK, await second.SessionStatusAsync());
 
         using var response = await ResetAsync(host, token);
         await RegistrationHost.UntilAsync(() => Notices(host, "change@example.com").Count == 1);

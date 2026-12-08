@@ -19,8 +19,7 @@ internal sealed class SessionStore(AuthDbContext database) : ISessionStore
                 && session.ExpiresAt > now
                 && session.LastUsedAt > idleSince
                 && database.Users.Any(account => account.Id == session.AccountId
-                    && account.Status == AccountStatus.Active
-                    && (account.LockoutEnd == null || account.LockoutEnd <= now)))
+                    && account.Status == AccountStatus.Active))
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(session => session.LastUsedAt, now),
                 cancellationToken);

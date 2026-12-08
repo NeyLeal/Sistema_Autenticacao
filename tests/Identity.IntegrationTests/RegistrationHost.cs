@@ -56,11 +56,20 @@ internal sealed class RegistrationHost : IAsyncDisposable
                 }
             });
         });
-        Client = _configured.CreateClient(new WebApplicationFactoryClientOptions
+
+        try
         {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false
-        });
+            Client = _configured.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://localhost"),
+                AllowAutoRedirect = false
+            });
+        }
+        catch
+        {
+            _factory.Dispose();
+            throw;
+        }
     }
 
     public HttpClient Client { get; }
