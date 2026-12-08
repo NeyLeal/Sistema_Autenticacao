@@ -2,6 +2,7 @@ using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Domain.Accounts;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
 
 namespace Identity.Application.Registrations;
 
@@ -33,8 +34,8 @@ public sealed class InviteAdministrator(
             return InvitationStatus.ExistingAccount;
         }
 
-        var token = ConfirmationToken.Generate();
-        ConfirmationToken.TryHash(token, out var hash);
+        var token = OpaqueToken.Generate();
+        OpaqueToken.TryHash(token, out var hash);
         var pending = PendingRegistration.Issue(address, PendingRegistrationKind.Invitation, hash!, clock.GetUtcNow());
 
         if (!await pendingRegistrations.TryReplaceAsync(pending, cancellationToken))

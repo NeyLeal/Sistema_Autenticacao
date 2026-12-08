@@ -65,6 +65,19 @@ internal sealed class RegistrationHost : IAsyncDisposable
 
     public HttpClient Client { get; }
 
+    public Browser CreateBrowser() => new(_configured.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        BaseAddress = new Uri("https://localhost"),
+        AllowAutoRedirect = false,
+        HandleCookies = false
+    }));
+
+    public async Task CreateAccountAsync(string email)
+    {
+        using var response = await ConfirmAsync(await RequestTokenAsync(email));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
     public TestClock Clock { get; } = new();
 
     public CapturingEmailSender Mail { get; } = new();
@@ -186,8 +199,11 @@ internal sealed class CountingHasher : IPasswordHasher<Account>
 {
     private readonly Argon2idPasswordHasher _inner = new();
     private int _hashes;
+    private int _verifications;
 
     public int Hashes => Volatile.Read(ref _hashes);
+
+    public int Verifications => Volatile.Read(ref _verifications);
 
     public string HashPassword(Account user, string password)
     {
@@ -195,6 +211,9 @@ internal sealed class CountingHasher : IPasswordHasher<Account>
         return _inner.HashPassword(user, password);
     }
 
-    public PasswordVerificationResult VerifyHashedPassword(Account user, string hashedPassword, string providedPassword) =>
-        _inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
+    public PasswordVerificationResult VerifyHashedPassword(Account user, string hashedPassword, string providedPassword)
+    {
+        Interlocked.Increment(ref _verifications);
+        return _inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
+    }
 }

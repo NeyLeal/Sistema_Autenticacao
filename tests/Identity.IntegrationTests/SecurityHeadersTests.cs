@@ -16,7 +16,7 @@ public sealed class SecurityHeadersTests
     [Theory]
     [InlineData("/health/live", null, HttpStatusCode.OK)]
     [InlineData("/health/live", ForeignHost, HttpStatusCode.BadRequest)]
-    [InlineData("/unknown", null, HttpStatusCode.NotFound)]
+    [InlineData("/unknown", null, HttpStatusCode.Unauthorized)]
     [InlineData(ApiFactory.FailingPath, null, HttpStatusCode.InternalServerError)]
     [InlineData("/health/ready", null, HttpStatusCode.ServiceUnavailable)]
     public async Task Response_OfAnyStatus_CarriesSecurityHeaders(string path, string? host, HttpStatusCode status)

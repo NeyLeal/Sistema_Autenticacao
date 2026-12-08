@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -18,6 +19,8 @@ internal sealed class ApiFactory(string connectionString, string environment = "
 
     public CapturingLoggerProvider Logs { get; } = new();
 
+    public string KeysPath { get; } = Path.Combine(Path.GetTempPath(), $"auth-tests-{Guid.NewGuid():N}");
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
@@ -26,6 +29,7 @@ internal sealed class ApiFactory(string connectionString, string environment = "
         builder.UseSetting("Smtp:Host", "127.0.0.1");
         builder.UseSetting("Smtp:Port", "1");
         builder.UseSetting("Smtp:Sender", "no-reply@portal.example");
+        builder.UseSetting("DataProtection:KeysPath", KeysPath);
         builder.ConfigureLogging(logging =>
         {
             logging.AddProvider(Logs);
@@ -34,14 +38,33 @@ internal sealed class ApiFactory(string connectionString, string environment = "
         builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, FailingEndpointFilter>());
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+
+        if (disposing && Directory.Exists(KeysPath))
+        {
+            Directory.Delete(KeysPath, recursive: true);
+        }
+    }
+
     private sealed class FailingEndpointFilter : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
+            app.Use((context, following) =>
+            {
+                if (context.Request.Path == FailingPath)
+                {
+                    context.SetEndpoint(new Endpoint(
+                        _ => throw new InvalidOperationException(FailureMessage),
+                        new EndpointMetadataCollection(new AllowAnonymousAttribute()),
+                        FailingPath));
+                }
+
+                return following(context);
+            });
             next(app);
-            app.Use((context, following) => context.Request.Path == FailingPath
-                ? throw new InvalidOperationException(FailureMessage)
-                : following(context));
         };
     }
 }

@@ -1,6 +1,9 @@
 using Identity.Domain.Accounts;
 using Identity.Domain.Organizations;
+using Identity.Domain.Recovery;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
+using Identity.Domain.Sessions;
 using Identity.Infrastructure.Accounts;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -24,6 +27,10 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<PendingRegistration> PendingRegistrations => Set<PendingRegistration>();
 
+    public DbSet<AccountSession> Sessions => Set<AccountSession>();
+
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -32,6 +39,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         ConfigureAccounts(builder);
         ConfigureOrganizations(builder);
         ConfigurePendingRegistrations(builder);
+        ConfigureSessions(builder);
+        ConfigurePasswordResetTokens(builder);
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
@@ -98,6 +107,38 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         });
     }
 
+    private static void ConfigureSessions(ModelBuilder builder)
+    {
+        builder.Entity<AccountSession>(session =>
+        {
+            session.ToTable("Sessions");
+            session.HasKey(entity => entity.TokenHash);
+            session.Property(entity => entity.TokenHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
+            session.Property(entity => entity.CreatedAt);
+            session.Property(entity => entity.LastUsedAt);
+            session.Property(entity => entity.ExpiresAt);
+            session.HasOne<Account>().WithMany().HasForeignKey(entity => entity.AccountId);
+            session.HasIndex(entity => entity.ExpiresAt);
+            session.HasIndex(entity => entity.LastUsedAt);
+        });
+    }
+
+    private static void ConfigurePasswordResetTokens(ModelBuilder builder)
+    {
+        builder.Entity<PasswordResetToken>(reset =>
+        {
+            reset.ToTable("PasswordResetTokens");
+            reset.HasKey(entity => entity.AccountId);
+            reset.Property(entity => entity.AccountId).ValueGeneratedNever();
+            reset.Property(entity => entity.TokenHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
+            reset.Property(entity => entity.CreatedAt);
+            reset.Property(entity => entity.ExpiresAt);
+            reset.HasOne<Account>().WithOne().HasForeignKey<PasswordResetToken>(entity => entity.AccountId);
+            reset.HasIndex(entity => entity.TokenHash).IsUnique();
+            reset.HasIndex(entity => entity.ExpiresAt);
+        });
+    }
+
     private static void ConfigurePendingRegistrations(ModelBuilder builder)
     {
         builder.Entity<PendingRegistration>(pending =>
@@ -109,7 +150,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             pending.Property(entity => entity.NormalizedEmail).HasMaxLength(EmailAddress.MaximumLength);
             pending.Property(entity => entity.Email).HasMaxLength(EmailAddress.MaximumLength).IsRequired();
             pending.Property(entity => entity.Kind);
-            pending.Property(entity => entity.TokenHash).HasMaxLength(ConfirmationToken.HashLength).IsFixedLength();
+            pending.Property(entity => entity.TokenHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
             pending.Property(entity => entity.CreatedAt);
             pending.Property(entity => entity.ExpiresAt);
             pending.Ignore(entity => entity.GrantsAdministration);

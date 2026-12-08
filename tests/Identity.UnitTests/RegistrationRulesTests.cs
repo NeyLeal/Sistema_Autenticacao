@@ -3,6 +3,7 @@ using Identity.Application.Limits;
 using Identity.Application.Registrations;
 using Identity.Domain.Accounts;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
 using Identity.Infrastructure.Email;
 using Identity.Infrastructure.Passwords;
 using Identity.Infrastructure.Registrations;
@@ -18,12 +19,12 @@ public sealed class RegistrationRulesTests
     [Fact]
     public void Token_IsUrlSafeUniqueAndHashed()
     {
-        var first = ConfirmationToken.Generate();
-        var second = ConfirmationToken.Generate();
+        var first = OpaqueToken.Generate();
+        var second = OpaqueToken.Generate();
 
         Assert.Matches("^[A-Za-z0-9_-]{43}$", first);
         Assert.NotEqual(first, second);
-        Assert.True(ConfirmationToken.TryHash(first, out var hash));
+        Assert.True(OpaqueToken.TryHash(first, out var hash));
         Assert.Equal(32, hash.Length);
     }
 
@@ -35,7 +36,7 @@ public sealed class RegistrationRulesTests
     [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+")]
     [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/")]
     [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
-    public void Token_OfOtherShape_IsRefused(string? token) => Assert.False(ConfirmationToken.TryHash(token, out _));
+    public void Token_OfOtherShape_IsRefused(string? token) => Assert.False(OpaqueToken.TryHash(token, out _));
 
     [Theory]
     [InlineData("person@example.com", true)]

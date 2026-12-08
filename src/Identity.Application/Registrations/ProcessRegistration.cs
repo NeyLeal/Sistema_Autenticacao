@@ -1,6 +1,7 @@
 using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Domain.Registrations;
+using Identity.Domain.Security;
 
 namespace Identity.Application.Registrations;
 
@@ -32,8 +33,8 @@ public sealed class ProcessRegistration(
             return;
         }
 
-        var token = ConfirmationToken.Generate();
-        ConfirmationToken.TryHash(token, out var hash);
+        var token = OpaqueToken.Generate();
+        OpaqueToken.TryHash(token, out var hash);
         var pending = PendingRegistration.Issue(email, PendingRegistrationKind.Registration, hash!, now);
 
         if (await pendingRegistrations.TryReplaceAsync(pending, cancellationToken))

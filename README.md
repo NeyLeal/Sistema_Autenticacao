@@ -4,7 +4,7 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 1: contas. A API faz o registro com confirmação de e-mail e o convite de administrador por comando; ainda não há login.
+Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor e a recuperação de senha. O portal ainda não existe.
 
 ## Como rodar
 
@@ -81,7 +81,32 @@ Um administrador nasce só por convite, enviado por este comando no computador d
 dotnet run --project src/Identity.Api -- convidar-administrador admin@example.com
 ```
 
-### Configuração de e-mail e limites
+### Entrar, sair e recuperar a senha
+
+Entrar e sair pedem um token antifalsificação, enviado no cabeçalho `X-CSRF-TOKEN` junto com os cookies. Peça um token novo depois de entrar:
+
+```powershell
+$base = 'https://localhost:5443/api/v1'
+$token = (Invoke-RestMethod "$base/sessao/antiforgery" -SessionVariable navegador).token
+$senha = Read-Host 'Senha'
+Invoke-RestMethod "$base/sessao" -Method Post -WebSession $navegador -Headers @{ 'X-CSRF-TOKEN' = $token } -ContentType 'application/json; charset=utf-8' -Body (@{ email = 'pessoa@example.com'; senha = $senha } | ConvertTo-Json)
+Invoke-RestMethod "$base/sessao" -WebSession $navegador
+$token = (Invoke-RestMethod "$base/sessao/antiforgery" -WebSession $navegador).token
+Invoke-RestMethod "$base/sessao" -Method Delete -WebSession $navegador -Headers @{ 'X-CSRF-TOKEN' = $token }
+```
+
+Para trocar a senha esquecida, peça o link, copie da caixa de teste o código que vem depois de `#token=` e redefina:
+
+```powershell
+Invoke-RestMethod "$base/contas/recuperacao" -Method Post -ContentType 'application/json' -Body (@{ email = 'pessoa@example.com' } | ConvertTo-Json)
+$codigo = Read-Host 'Código do e-mail'
+$nova = Read-Host 'Senha nova'
+Invoke-RestMethod "$base/contas/redefinicao" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ token = $codigo; senha = $nova } | ConvertTo-Json)
+```
+
+A sessão vale 1 hora sem uso e 24 horas no total. Cinco senhas erradas seguidas bloqueiam a conta por 15 minutos. O link de redefinição vale 30 minutos. O pedido do token antifalsificação entra no limite por endereço.
+
+### Configuração de e-mail, sessão e limites
 
 No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, defina por variável de ambiente (`__` separa os níveis):
 
@@ -92,6 +117,7 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `Smtp:Security` | `StartTls` ou `SslOnConnect` | `StartTls` |
 | `Smtp:Sender` | Remetente | obrigatório |
 | `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
+| `DataProtection:KeysPath` | Pasta das chaves que protegem o cookie (caminho absoluto, fora do repositório) | pasta de dados locais do usuário |
 | `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
 | `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
 | `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
