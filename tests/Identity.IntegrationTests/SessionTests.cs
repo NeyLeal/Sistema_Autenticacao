@@ -577,15 +577,18 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
                 "/health/live",
                 "/health/ready",
                 "GET /api/v1/sessao/antiforgery",
+                "GET,POST /connect/authorize",
+                "GET,POST /connect/endsession",
                 "POST /api/v1/contas/confirmacao",
                 "POST /api/v1/contas/recuperacao",
                 "POST /api/v1/contas/redefinicao",
                 "POST /api/v1/contas/registro",
-                "POST /api/v1/sessao"
+                "POST /api/v1/sessao",
+                "POST /connect/token"
             ],
             routes.Where(route => route.Anonymous).Select(route => route.Name).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["DELETE /api/v1/sessao", "GET /api/v1/sessao"],
+            ["DELETE /api/v1/sessao", "GET /api/v1/sessao", "GET,POST /connect/userinfo"],
             routes.Where(route => !route.Anonymous).Select(route => route.Name).Order(StringComparer.Ordinal));
     }
 
