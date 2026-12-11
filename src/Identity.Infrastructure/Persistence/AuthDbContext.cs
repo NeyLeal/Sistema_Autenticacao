@@ -41,6 +41,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         ConfigurePendingRegistrations(builder);
         ConfigureSessions(builder);
         ConfigurePasswordResetTokens(builder);
+        builder.UseOpenIddict<Guid>();
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
