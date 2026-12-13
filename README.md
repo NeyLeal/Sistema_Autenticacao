@@ -4,13 +4,188 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 0: planejamento. Ainda não há código.
+Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor e a recuperação de senha. O portal web (`src/Identity.Web`) usa essas rotas e, por enquanto, roda só no desenvolvimento.
+
+## Como rodar
+
+Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na raiz do repositório, na mesma janela.
+
+1. Crie `deploy/.env` com duas senhas locais, uma do administrador do banco e outra da aplicação (o arquivo fica fora do Git; o modelo é `deploy/.env.example`). Se o arquivo já existir sem `AUTH_APP_PASSWORD`, o comando só acrescenta essa linha:
+
+   ```powershell
+   if (-not (Test-Path deploy/.env)) { $nova = 'Sa-' + [guid]::NewGuid().ToString('N'); Set-Content deploy/.env "MSSQL_SA_PASSWORD=$nova" -Encoding ascii }
+   if (-not (Select-String -Quiet 'AUTH_APP_PASSWORD' deploy/.env)) { $nova = 'App-' + [guid]::NewGuid().ToString('N'); Add-Content deploy/.env "AUTH_APP_PASSWORD=$nova" -Encoding ascii }
+   ```
+
+2. Suba o SQL Server (`127.0.0.1:14333`) e a caixa de e-mail de teste (`http://127.0.0.1:8025`, SMTP em `127.0.0.1:1025`):
+
+   ```powershell
+   docker compose -f deploy/docker-compose.yml up -d --wait
+   ```
+
+3. Crie o banco e o login restrito da aplicação:
+
+   ```powershell
+   $config = Get-Content -Raw deploy/.env | ConvertFrom-StringData
+   $login = 'sistema_autenticacao_app'
+   $senhaAdmin = $config.MSSQL_SA_PASSWORD
+   $senhaApp = $config.AUTH_APP_PASSWORD
+   $env:AUTH_APP_PASSWORD = $senhaApp
+   docker compose -f deploy/docker-compose.yml exec -e AUTH_APP_PASSWORD sqlserver bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -I -f 65001 -v AUTH_DB=SistemaAutenticacao AUTH_APP_LOGIN=sistema_autenticacao_app -i /opt/sql/criar-banco.sql'
+   Remove-Item Env:AUTH_APP_PASSWORD
+   ```
+
+4. Aplique a migração com a conexão administrativa (a API nunca altera o esquema; `TrustServerCertificate` só serve para o ambiente local):
+
+   ```powershell
+   $env:ConnectionStrings__IdentityAdmin = "Server=127.0.0.1,14333;Database=SistemaAutenticacao;User ID=sa;Password=$senhaAdmin;TrustServerCertificate=True"
+   dotnet tool restore
+   dotnet ef database update --project src/Identity.Infrastructure --startup-project src/Identity.Api
+   ```
+
+5. Guarde a string de conexão da aplicação fora do repositório e teste:
+
+   ```powershell
+   $conexao = "Server=127.0.0.1,14333;Database=SistemaAutenticacao;User ID=$login;Password=$senhaApp;TrustServerCertificate=True"
+   dotnet user-secrets set "ConnectionStrings:Identity" $conexao --project src/Identity.Api
+   $env:ConnectionStrings__Identity = $conexao
+   dotnet test SistemaAutenticacao.slnx
+   Remove-Item Env:ConnectionStrings__IdentityAdmin, Env:ConnectionStrings__Identity
+   ```
+
+   Os testes de banco criam e apagam bancos temporários com a conexão de `ConnectionStrings__IdentityAdmin`; sem a variável, usam o SQL Server do Compose com a senha de `deploy/.env`. Fora do desenvolvimento, a aplicação recebe a conexão pela variável de ambiente `ConnectionStrings__Identity`.
+
+6. Confie no certificado de desenvolvimento (uma vez; o Windows pede confirmação) e suba a API:
+
+   ```powershell
+   dotnet dev-certs https --trust
+   dotnet run --project src/Identity.Api
+   ```
+
+7. Confira `https://localhost:5443/health/live` (processo no ar) e `https://localhost:5443/health/ready` (banco acessível). `http://localhost:5080` redireciona para HTTPS.
+
+### Portal web
+
+Requisitos: Node.js 24.15 ou mais novo, com a API no ar em `https://localhost:5443`.
+
+1. Exporte o certificado de desenvolvimento para fora do repositório (gera `portal.pem` e `portal.key`; a chave fica sem senha, então não copie esses arquivos para outro lugar):
+
+   ```powershell
+   $pasta = Join-Path $env:LOCALAPPDATA 'sistema-autenticacao'
+   New-Item -ItemType Directory -Force $pasta | Out-Null
+   dotnet dev-certs https --export-path (Join-Path $pasta 'portal.pem') --format PEM --no-password
+   $env:PORTAL_CERT_PATH = Join-Path $pasta 'portal.pem'
+   $env:PORTAL_KEY_PATH = Join-Path $pasta 'portal.key'
+   ```
+
+2. Instale e suba o portal em `https://localhost:5173`. Ele encaminha `/api` para a API, na mesma origem:
+
+   ```powershell
+   npm --prefix src/Identity.Web ci
+   npm --prefix src/Identity.Web run dev
+   ```
+
+3. Para conferir: `npm --prefix src/Identity.Web run lint`, `run typecheck`, `run test` e `run build`. O `run preview` serve o build em `https://localhost:4173` com a política de conteúdo restrita.
+
+Os testes de ponta a ponta (`tests/Identity.E2E`) usam o Microsoft Edge já instalado, o portal em `preview` e a API ligada ao Compose. Faça o build antes e suba a API com um limite alto, para os fluxos não esbarrarem nele:
+
+```powershell
+$env:RateLimits__RequestsPerMinutePerAddress = '1000'
+$env:Registration__PublicOrigin = 'https://localhost:4173'
+dotnet run --project src/Identity.Api --no-launch-profile --urls https://localhost:5443
+```
+
+Esse modo sem perfil também precisa de `ASPNETCORE_ENVIRONMENT=Development`, `Smtp__Host=127.0.0.1`, `Smtp__Port=1025`, `Smtp__Security=None` e `Smtp__Sender`, com os valores de `src/Identity.Api/Properties/launchSettings.json`. Em outra janela, com `PORTAL_CERT_PATH` e `PORTAL_KEY_PATH` definidas:
+
+```powershell
+npm --prefix tests/Identity.E2E ci
+npm --prefix tests/Identity.E2E test
+```
+
+O teste do limite de pedidos só roda com `PORTAL_E2E_LIMITE=1` e a API no limite padrão. As capturas de tela só são gravadas quando `PORTAL_E2E_CAPTURAS` aponta para uma pasta fora do repositório.
+
+### Registro, confirmação e convite
+
+Com a API no ar, peça o registro, abra a caixa de teste em `http://127.0.0.1:8025`, copie o código que vem depois de `#token=` no link e confirme (com o portal no ar, basta abrir o link):
+
+```powershell
+Invoke-RestMethod https://localhost:5443/api/v1/contas/registro -Method Post -ContentType 'application/json' -Body (@{ email = 'pessoa@example.com' } | ConvertTo-Json)
+$codigo = Read-Host 'Código do e-mail'
+$escolhida = Read-Host 'Senha nova'
+Invoke-RestMethod https://localhost:5443/api/v1/contas/confirmacao -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ token = $codigo; senha = $escolhida } | ConvertTo-Json)
+```
+
+Um administrador nasce só por convite, enviado por este comando no computador do servidor (não existe rota HTTP para isso). O convite vale 72 horas; a confirmação de registro, 24:
+
+```powershell
+dotnet run --project src/Identity.Api -- convidar-administrador admin@example.com
+```
+
+### Entrar, sair e recuperar a senha
+
+Entrar e sair pedem um token antifalsificação, enviado no cabeçalho `X-CSRF-TOKEN` junto com os cookies. Peça um token novo depois de entrar:
+
+```powershell
+$base = 'https://localhost:5443/api/v1'
+$token = (Invoke-RestMethod "$base/sessao/antiforgery" -SessionVariable navegador).token
+$senha = Read-Host 'Senha'
+Invoke-RestMethod "$base/sessao" -Method Post -WebSession $navegador -Headers @{ 'X-CSRF-TOKEN' = $token } -ContentType 'application/json; charset=utf-8' -Body (@{ email = 'pessoa@example.com'; senha = $senha } | ConvertTo-Json)
+Invoke-RestMethod "$base/sessao" -WebSession $navegador
+$token = (Invoke-RestMethod "$base/sessao/antiforgery" -WebSession $navegador).token
+Invoke-RestMethod "$base/sessao" -Method Delete -WebSession $navegador -Headers @{ 'X-CSRF-TOKEN' = $token }
+```
+
+Para trocar a senha esquecida, peça o link, copie da caixa de teste o código que vem depois de `#token=` e redefina:
+
+```powershell
+Invoke-RestMethod "$base/contas/recuperacao" -Method Post -ContentType 'application/json' -Body (@{ email = 'pessoa@example.com' } | ConvertTo-Json)
+$codigo = Read-Host 'Código do e-mail'
+$nova = Read-Host 'Senha nova'
+Invoke-RestMethod "$base/contas/redefinicao" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ token = $codigo; senha = $nova } | ConvertTo-Json)
+```
+
+A sessão vale 1 hora sem uso e 24 horas no total. Cinco senhas erradas seguidas bloqueiam a conta por 15 minutos. O link de redefinição vale 30 minutos. O pedido do token antifalsificação entra no limite por endereço.
+
+### Configuração de e-mail, sessão e limites
+
+No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, defina por variável de ambiente (`__` separa os níveis):
+
+| Chave | Uso | Padrão |
+|---|---|---|
+| `Registration:PublicOrigin` | Origem usada no link do e-mail (HTTPS, sem caminho) | obrigatório |
+| `Smtp:Host`, `Smtp:Port` | Servidor de envio | host obrigatório, porta 587 |
+| `Smtp:Security` | `StartTls` ou `SslOnConnect` | `StartTls` |
+| `Smtp:Sender` | Remetente | obrigatório |
+| `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
+| `DataProtection:KeysPath` | Pasta das chaves que protegem o cookie (caminho absoluto, fora do repositório) | pasta de dados locais do usuário |
+| `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
+| `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
+| `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
+| `Oidc:Issuer` | Emissor OIDC (HTTPS, sem caminho); sai no `iss` com barra final | obrigatório fora do desenvolvimento |
+| `Oidc:SigningCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de assinatura (arquivo absoluto fora do repositório ou repositório de certificados) | obrigatório fora do desenvolvimento |
+| `Oidc:EncryptionCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de cifragem dos tokens | obrigatório fora do desenvolvimento |
+
+Para encerrar: `docker compose -f deploy/docker-compose.yml down` (com `-v`, os dados do banco são apagados).
+
+### Provedor OpenID Connect
+
+A API emite tokens pelo fluxo de código com PKCE S256 (`/connect/authorize`, `/connect/token`, `/connect/userinfo`, `/connect/endsession`; descoberta em `/.well-known/openid-configuration`). Sem sessão, o autorizador envia a pessoa para `/entrar` com o caminho de retorno; o portal precisa retomá-lo depois do login. O `sub` é o identificador da pessoa. Access token e ID token valem 10 minutos; o refresh token vale 7 dias contados do login, gira a cada uso e o reuso revoga a autorização.
+
+Cadastro de cliente (o segredo de cliente confidencial aparece uma única vez):
+
+```powershell
+dotnet run --project src/Identity.Api -- registrar-cliente <client-id> <publico|confidencial> <nome> <redirect-uri>[,...] [<logout-uri>[,...]] [--refresh]
+```
+
+Para testar: suba o Compose, cadastre um cliente público com `redirect-uri` HTTPS (em desenvolvimento, também `http://127.0.0.1` ou `http://[::1]`; o nome `localhost` e o http fora de loopback são recusados), gere `code_verifier` e `code_challenge` (SHA-256 em base64url), abra `/connect/authorize` com `response_type=code`, `code_challenge_method=S256`, `scope=openid email` e troque o `code` em `POST /connect/token` (`application/x-www-form-urlencoded`).
 
 ## Documentação
 
 - [Plano de implementação](docs/plano.md): escopo, arquitetura proposta, fases e critérios de pronto.
 - [Boas práticas e dicas](docs/dicas.md): o que considerar num sistema de identidade e acesso.
 - [Roadmap de sistemas](docs/roadmap-sistemas.md): ordem de construção dos sistemas e como eles se integram.
+- [Decisões de arquitetura](docs/adr/): uma decisão por arquivo, com o modelo de ameaças inicial.
+- [Política de segurança](SECURITY.md): como relatar uma vulnerabilidade.
 
 ## Fluxo de branches
 
