@@ -1,8 +1,19 @@
 import { act, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadPage } from '../navigation/loadPage'
 import { antiforgery, deferredReply, fakeApi, problem, type Reply } from '../test/fakeApi'
 import { announcements } from '../test/fieldError'
 import { renderPortal } from '../test/renderPortal'
+import {
+  authorizationEntry,
+  authorizationPath,
+  invalidBytesEntry,
+  malformedAuthorizationEntry,
+  replacementEntry,
+  replacementPath,
+} from '../test/returnPaths'
+
+vi.mock('../navigation/loadPage', () => ({ loadPage: vi.fn() }))
 
 const email = 'vitima@exemplo.test'
 const secret = 'Valor!Secreto1'
@@ -145,6 +156,76 @@ describe('sign in page with an existing session', () => {
     })
 
     expect(api.calls()).toEqual(['GET /api/v1/sessao', 'GET /api/v1/sessao', 'GET /api/v1/sessao'])
+  })
+})
+
+describe('sign in page reached from the authorizer', () => {
+  beforeEach(() => {
+    vi.mocked(loadPage).mockClear()
+  })
+
+  it.each([false, true])('loads the authorization request for a signed in person, strict mode %s', async (strict) => {
+    fakeApi(account)
+    renderPortal(authorizationEntry, { strict })
+
+    await waitFor(() => {
+      expect(loadPage).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}${authorizationPath}`)
+    })
+  })
+
+  it('loads a return value with a legitimate replacement character for a signed in person', async () => {
+    fakeApi(account)
+    renderPortal(replacementEntry)
+
+    await waitFor(() => {
+      expect(loadPage).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}${replacementPath}`)
+    })
+  })
+
+  it.each([
+    ['a malformed return value', malformedAuthorizationEntry],
+    ['invalid UTF-8 in the return value', invalidBytesEntry],
+  ])('goes to the home page for a signed in person with %s', async (_description, entry) => {
+    fakeApi(account, account)
+    const { router } = renderPortal(entry)
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/')
+    })
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('stays when there is no session', async () => {
+    const check = deferredReply()
+    fakeApi(check.reply)
+    renderPortal(authorizationEntry)
+
+    await settle(check, noSession)
+
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('does not load the authorization request with a late session answer after leaving', async () => {
+    const check = deferredReply()
+    fakeApi(check.reply)
+    const { user } = renderPortal(authorizationEntry)
+
+    await user.click(screen.getByRole('link', { name: 'Criar conta' }))
+    await settle(check, account)
+
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('keeps the return value while the entry state is cleared', async () => {
+    fakeApi()
+    const { router } = renderPortal(authorizationEntry, { state: { notice: 'signedOut' } })
+    const { search } = router.state.location
+
+    await waitFor(() => {
+      expect(router.state.location.state).toBeNull()
+    })
+
+    expect(router.state.location).toMatchObject({ pathname: '/entrar', search })
   })
 })
 

@@ -1,8 +1,19 @@
-import { act, fireEvent, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadPage } from '../navigation/loadPage'
 import { antiforgery, deferredReply, fakeApi, noContent, problem } from '../test/fakeApi'
 import { expectFieldError } from '../test/fieldError'
 import { renderPortal } from '../test/renderPortal'
+import {
+  authorizationEntry,
+  authorizationPath,
+  invalidBytesEntry,
+  malformedAuthorizationEntry,
+  replacementEntry,
+  replacementPath,
+} from '../test/returnPaths'
+
+vi.mock('../navigation/loadPage', () => ({ loadPage: vi.fn() }))
 
 const email = 'pessoa@exemplo.test'
 const secret = 'Valor!Secreto1'
@@ -17,6 +28,10 @@ const noSession = { status: 401 }
 const submitButton = () => screen.getByRole('button', { name: /Entrar|Enviando|Aguarde/ })
 
 describe('sign in page', () => {
+  beforeEach(() => {
+    vi.mocked(loadPage).mockClear()
+  })
+
   it('signs in and shows the account', async () => {
     const api = fakeApi(noSession, antiforgery, noContent, account)
     const { user, router } = renderPortal('/entrar')
@@ -45,6 +60,82 @@ describe('sign in page', () => {
       expect(router.state.location.pathname).toBe('/')
     },
   )
+
+  it('loads the authorization request with its query untouched after signing in', async () => {
+    const api = fakeApi(noSession, antiforgery, noContent)
+    const { user, container } = renderPortal(authorizationEntry)
+
+    fillForm()
+    await user.click(submitButton())
+
+    await waitFor(() => {
+      expect(loadPage).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}${authorizationPath}`)
+    })
+    const bodies = JSON.stringify(api.sent.map(({ init }) => init.body))
+    const stored = JSON.stringify([Object.entries(window.localStorage), Object.entries(window.sessionStorage)])
+    expect(bodies + stored + document.title + container.textContent).not.toContain('marcador')
+  })
+
+  it('loads a return value with a legitimate replacement character after signing in', async () => {
+    fakeApi(noSession, antiforgery, noContent)
+    const { user } = renderPortal(replacementEntry)
+
+    fillForm()
+    await user.click(submitButton())
+
+    await waitFor(() => {
+      expect(loadPage).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}${replacementPath}`)
+    })
+  })
+
+  it.each([
+    ['a malformed return value', malformedAuthorizationEntry],
+    ['invalid UTF-8 in the return value', invalidBytesEntry],
+  ])('goes to the home page after signing in with %s', async (_description, entry) => {
+    fakeApi(noSession, antiforgery, noContent, account)
+    const { user, router } = renderPortal(entry)
+
+    fillForm()
+    await user.click(submitButton())
+
+    expect(await screen.findByText(email)).toBeTruthy()
+    expect(router.state.location.pathname).toBe('/')
+    expect(loadPage).not.toHaveBeenCalled()
+  })
+
+  it('keeps the return value and the form after a failed sign in', async () => {
+    fakeApi(noSession, antiforgery, problem(401, ['credenciais_invalidas']), antiforgery, noContent)
+    const { user, router } = renderPortal(authorizationEntry)
+    const { search } = router.state.location
+
+    fillForm()
+    await user.click(submitButton())
+    await screen.findByRole('alert')
+
+    expect(router.state.location).toMatchObject({ pathname: '/entrar', search })
+    expect(loadPage).not.toHaveBeenCalled()
+    await user.click(submitButton())
+    await waitFor(() => {
+      expect(loadPage).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('does not load the authorization request when the sign in ends after leaving the page', async () => {
+    const signingIn = deferredReply()
+    fakeApi(noSession, antiforgery, signingIn.reply)
+    const { user, router } = renderPortal(authorizationEntry)
+
+    fillForm()
+    await user.click(submitButton())
+    await user.click(screen.getByRole('link', { name: 'Criar conta' }))
+    await act(async () => {
+      signingIn.resolve(noContent)
+      await new Promise((done) => setTimeout(done, 0))
+    })
+
+    expect(router.state.location.pathname).toBe('/registro')
+    expect(loadPage).not.toHaveBeenCalled()
+  })
 
   it('shows the same message for refused credentials and keeps what was typed', async () => {
     fakeApi(noSession, antiforgery, problem(401, ['credenciais_invalidas']))
