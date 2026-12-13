@@ -1,4 +1,5 @@
 using System.Security.Cryptography.X509Certificates;
+using Identity.Infrastructure.Oidc;
 
 namespace Identity.Api.Oidc;
 
@@ -8,18 +9,22 @@ internal sealed class OidcSettings
     public const string IssuerSetting = "Oidc:Issuer";
     public const string SigningSection = "Oidc:SigningCertificate";
     public const string EncryptionSection = "Oidc:EncryptionCertificate";
+    public const string MasterKeySetting = "Oidc:MasterKey";
     public const string DevelopmentIssuer = "https://localhost:5443";
 
     private const string RepositoryMarker = ".git";
 
-    private OidcSettings(Uri issuer, X509Certificate2? signing, X509Certificate2? encryption)
+    private OidcSettings(Uri issuer, byte[]? masterKey, X509Certificate2? signing, X509Certificate2? encryption)
     {
+        MasterKey = masterKey;
         Issuer = issuer;
         Signing = signing;
         Encryption = encryption;
     }
 
     public Uri Issuer { get; }
+
+    public byte[]? MasterKey { get; }
 
     public X509Certificate2? Signing { get; }
 
@@ -41,10 +46,35 @@ internal sealed class OidcSettings
         }
 
         var issuer = ParseIssuer(configured);
-        var signing = LoadCertificate(configuration.GetSection(SigningSection), environment, development);
-        var encryption = LoadCertificate(configuration.GetSection(EncryptionSection), environment, development);
+        var masterKey = ReadMasterKey(configuration);
+        var signingSection = configuration.GetSection(SigningSection);
+        var encryptionSection = configuration.GetSection(EncryptionSection);
+        var optional = development
+            || (masterKey is not null && !IsConfigured(signingSection) && !IsConfigured(encryptionSection));
+        var signing = LoadCertificate(signingSection, environment, optional);
+        var encryption = LoadCertificate(encryptionSection, environment, optional);
 
-        return new OidcSettings(issuer, signing, encryption);
+        return new OidcSettings(issuer, masterKey, signing, encryption);
+    }
+
+    private static bool IsConfigured(IConfigurationSection section) =>
+        !string.IsNullOrWhiteSpace(section["Path"]) || !string.IsNullOrWhiteSpace(section["Thumbprint"]);
+
+    private static byte[]? ReadMasterKey(IConfiguration configuration)
+    {
+        var configured = configuration[MasterKeySetting];
+
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return null;
+        }
+
+        var key = new byte[OidcKeyProtector.MasterKeyBytes + 1];
+
+        return Convert.TryFromBase64String(configured, key, out var written) && written == OidcKeyProtector.MasterKeyBytes
+            ? key[..written]
+            : throw new InvalidOperationException(
+                $"Configuração inválida: {MasterKeySetting} precisa ter {OidcKeyProtector.MasterKeyBytes} bytes em base64.");
     }
 
     private static Uri ParseIssuer(string value)
@@ -66,14 +96,14 @@ internal sealed class OidcSettings
     private static X509Certificate2? LoadCertificate(
         IConfigurationSection section,
         IHostEnvironment environment,
-        bool development)
+        bool optional)
     {
         var path = section["Path"];
         var thumbprint = section["Thumbprint"];
 
         if (string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(thumbprint))
         {
-            return development
+            return optional
                 ? null
                 : throw new InvalidOperationException(
                     $"Configuração obrigatória ausente: {section.Path}:Path ou {section.Path}:Thumbprint");

@@ -1,4 +1,5 @@
 using Identity.Domain.Accounts;
+using Identity.Domain.Oidc;
 using Identity.Domain.Organizations;
 using Identity.Domain.Recovery;
 using Identity.Domain.Registrations;
@@ -31,6 +32,10 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
 
+    public DbSet<OidcKey> OidcKeys => Set<OidcKey>();
+
+    public DbSet<OidcKeyState> OidcKeyStates => Set<OidcKeyState>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -41,12 +46,44 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         ConfigurePendingRegistrations(builder);
         ConfigureSessions(builder);
         ConfigurePasswordResetTokens(builder);
+        ConfigureOidcKeys(builder);
         builder.UseOpenIddict<Guid>();
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;
         }
+    }
+
+    private static void ConfigureOidcKeys(ModelBuilder builder)
+    {
+        builder.Entity<OidcKey>(key =>
+        {
+            key.ToTable("OidcKeys", table => table.HasCheckConstraint(
+                "CK_OidcKeys_Purpose",
+                $"[Purpose] IN ({string.Join(", ", Enum.GetValues<OidcKeyPurpose>().Select(purpose => (int)purpose))})"));
+            key.Property(entity => entity.Id).ValueGeneratedNever();
+            key.Property(entity => entity.Purpose);
+            key.Property(entity => entity.Generation);
+            key.Property(entity => entity.CreatedAt);
+            key.Property(entity => entity.ActivatesAt);
+            key.Property(entity => entity.Emergency);
+            key.Property(entity => entity.RevokedAt);
+            key.Property(entity => entity.Nonce).HasMaxLength(12);
+            key.Property(entity => entity.Ciphertext);
+            key.Property(entity => entity.Tag).HasMaxLength(16);
+            key.Ignore(entity => entity.HasMaterial);
+            key.HasIndex(entity => new { entity.Purpose, entity.Generation }).IsUnique();
+        });
+
+        builder.Entity<OidcKeyState>(state =>
+        {
+            state.ToTable("OidcKeyState", table => table.HasCheckConstraint(
+                "CK_OidcKeyState_Singleton",
+                $"[Id] = {OidcKeyState.SingletonId}"));
+            state.Property(entity => entity.Id).ValueGeneratedNever();
+            state.Property(entity => entity.Generation);
+        });
     }
 
     private static void ConfigureAccounts(ModelBuilder builder)

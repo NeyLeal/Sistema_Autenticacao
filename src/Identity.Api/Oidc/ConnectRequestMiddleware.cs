@@ -20,8 +20,18 @@ internal sealed class ConnectRequestMiddleware(RequestDelegate next)
 
         context.Response.Headers[HeaderNames.CacheControl] = "no-store";
 
+        var route = path.Value!.TrimEnd('/');
+        var serviceOnly = route.Equals(OidcServer.RevocationPath, StringComparison.OrdinalIgnoreCase)
+            || route.Equals(OidcServer.IntrospectionPath, StringComparison.OrdinalIgnoreCase);
+
+        if (serviceOnly && !HttpMethods.IsPost(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+            return Task.CompletedTask;
+        }
+
         if (!HttpMethods.IsPost(context.Request.Method)
-            || !path.Equals(OidcServer.TokenPath, StringComparison.OrdinalIgnoreCase))
+            || !(serviceOnly || route.Equals(OidcServer.TokenPath, StringComparison.OrdinalIgnoreCase)))
         {
             return next(context);
         }

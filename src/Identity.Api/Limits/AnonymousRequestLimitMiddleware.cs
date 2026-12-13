@@ -1,5 +1,6 @@
 using System.Globalization;
 using Identity.Api.Accounts;
+using Identity.Api.Oidc;
 using Identity.Application.Limits;
 using Identity.Contracts.Accounts;
 using Microsoft.Extensions.Options;
@@ -22,12 +23,26 @@ internal sealed class AnonymousRequestLimitMiddleware(
         options.Value.TrackedAddresses,
         clock);
 
+    private readonly BoundedWindowCounter _serviceCounter = new(
+        options.Value.ServiceRequestsPerMinutePerAddress,
+        Window,
+        options.Value.TrackedAddresses,
+        clock);
+
+    private readonly BoundedWindowCounter _metadataCounter = new(
+        options.Value.ServiceRequestsPerMinutePerAddress,
+        Window,
+        options.Value.TrackedAddresses,
+        clock);
+
     public Task InvokeAsync(HttpContext context)
     {
         var metadata = context.GetEndpoint()?.Metadata;
-        var limited = metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
+        var service = metadata?.GetMetadata<ServiceRequestLimit>() is not null;
+        var discovery = OidcServer.IsMetadata(context.Request.Path);
+        var limited = discovery || service || metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
 
-        if (limited || metadata?.GetMetadata<NoStoreResponse>() is not null)
+        if ((limited && !discovery) || metadata?.GetMetadata<NoStoreResponse>() is not null)
         {
             context.Response.Headers[HeaderNames.CacheControl] = NoStore;
         }
@@ -37,11 +52,14 @@ internal sealed class AnonymousRequestLimitMiddleware(
             return next(context);
         }
 
-        if (_counter.TryAcquire(ClientAddressPartition.From(context.Connection.RemoteIpAddress)))
+        var counter = discovery ? _metadataCounter : service ? _serviceCounter : _counter;
+
+        if (counter.TryAcquire(ClientAddressPartition.From(context.Connection.RemoteIpAddress)))
         {
             return next(context);
         }
 
+        context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers[HeaderNames.RetryAfter] =
             ((int)Window.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 

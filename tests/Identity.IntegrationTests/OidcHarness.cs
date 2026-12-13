@@ -42,9 +42,10 @@ internal sealed class OidcHarness : IAsyncDisposable
         bool register = true,
         bool signIn = true,
         bool refresh = true,
-        bool account = true)
+        bool account = true,
+        Action<IServiceCollection>? configureServices = null)
     {
-        var host = new RegistrationHost(connectionString, settings);
+        var host = new RegistrationHost(connectionString, settings, configureServices: configureServices);
         var harness = new OidcHarness(host, host.CreateBrowser());
 
         if (register)

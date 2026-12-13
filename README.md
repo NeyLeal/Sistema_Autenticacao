@@ -161,23 +161,51 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
 | `DataProtection:KeysPath` | Pasta das chaves que protegem o cookie (caminho absoluto, fora do repositório) | pasta de dados locais do usuário |
 | `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
+| `RateLimits:ServiceRequestsPerMinutePerAddress` | Pedidos por minuto por endereço em revogação e introspecção e, em contagem separada, na descoberta e no JWKS | 600 |
+| `Oidc:MasterKey` | Chave mestra (32 bytes em base64), nunca em arquivo versionado; liga as chaves geradas e rotacionadas pelo servidor | sem rotação |
 | `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
 | `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
 | `Oidc:Issuer` | Emissor OIDC (HTTPS, sem caminho); sai no `iss` com barra final | obrigatório fora do desenvolvimento |
-| `Oidc:SigningCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de assinatura (arquivo absoluto fora do repositório ou repositório de certificados) | obrigatório fora do desenvolvimento |
-| `Oidc:EncryptionCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de cifragem dos tokens | obrigatório fora do desenvolvimento |
+| `Oidc:SigningCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de assinatura (arquivo absoluto fora do repositório ou repositório de certificados) | obrigatório fora do desenvolvimento sem `Oidc:MasterKey` |
+| `Oidc:EncryptionCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de cifragem dos tokens | obrigatório fora do desenvolvimento sem `Oidc:MasterKey` |
 
 Para encerrar: `docker compose -f deploy/docker-compose.yml down` (com `-v`, os dados do banco são apagados).
 
 ### Provedor OpenID Connect
 
-A API emite tokens pelo fluxo de código com PKCE S256 (`/connect/authorize`, `/connect/token`, `/connect/userinfo`, `/connect/endsession`; descoberta em `/.well-known/openid-configuration`). Sem sessão, o autorizador envia a pessoa para `/entrar` com o caminho de retorno; o portal precisa retomá-lo depois do login. O `sub` é o identificador da pessoa. Access token e ID token valem 10 minutos; o refresh token vale 7 dias contados do login, gira a cada uso e o reuso revoga a autorização.
+A API emite tokens pelo fluxo de código com PKCE S256 (`/connect/authorize`, `/connect/token`, `/connect/userinfo`, `/connect/endsession`, `/connect/revoke`, `/connect/introspect`; descoberta em `/.well-known/openid-configuration`). Sem sessão, o autorizador envia a pessoa para `/entrar` com o caminho de retorno; o portal precisa retomá-lo depois do login. O `sub` é o identificador da pessoa. Access token e ID token valem 10 minutos; o refresh token vale 7 dias contados do login, gira a cada uso e o reuso revoga a autorização.
 
 Cadastro de cliente (o segredo de cliente confidencial aparece uma única vez):
 
 ```powershell
-dotnet run --project src/Identity.Api -- registrar-cliente <client-id> <publico|confidencial> <nome> <redirect-uri>[,...] [<logout-uri>[,...]] [--refresh]
+dotnet run --project src/Identity.Api -- registrar-cliente <client-id> <publico|confidencial> <nome> [<redirect-uri>[,...] [<logout-uri>[,...]]] [--refresh] [--recurso] [--audiencias=<client-id>[,...]] [--servico=<escopo>[,...]]
 ```
+
+- **Recurso** (`--recurso`): cliente confidencial que pode consultar `/connect/introspect` sobre tokens destinados a ele. Token ativo de pessoa traz o `sub` (identificador da pessoa), sem nome nem e-mail.
+- **Audiências** (`--audiencias`): recursos, já cadastrados, aos quais os tokens do cliente se destinam. Sem audiência, o token nunca aparece como ativo na introspecção.
+- **Serviço** (`--servico`): cliente confidencial, sem URIs, que usa `client_credentials` só com os escopos cadastrados; exige `--audiencias`.
+
+Só clientes cadastrados a partir desta versão recebem a permissão de revogação.
+
+#### Chaves de assinatura e de cifragem
+
+Com `Oidc:MasterKey`, o servidor gera as chaves, grava no banco cifradas pela chave mestra e rotaciona a cada 90 dias. A próxima chave é publicada no JWKS 7 dias antes de passar a emitir, e a anterior vale por mais 8 dias. Quem consome o JWKS deve renovar o cache em até 24 horas. Os certificados já configurados só validam tokens antigos nos primeiros 8 dias e depois podem sair da configuração. Todas as instâncias precisam da mesma chave mestra e do mesmo emissor. Depois de ligada a rotação, iniciar sem a chave mestra deixa as rotas OIDC em 503. Registro de chave apagado ou incompleto também responde 503: restaure o banco ou rode a rotação de emergência.
+
+Gerar uma chave mestra:
+
+```powershell
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
+
+Vazamento de chave de assinatura ou de cifragem, na máquina do servidor e com a mesma configuração da API:
+
+```powershell
+dotnet run --project src/Identity.Api -- rotacionar-chaves-emergencia
+```
+
+O comando espera os pedidos `/connect` em andamento (até 25 segundos; se não conseguir, falha sem alterar nada e pode ser repetido), substitui todas as chaves e revoga todas as autorizações e tokens, inclusive os de serviço. Pessoas precisam entrar de novo nos aplicativos. Consumidores que guardam o JWKS em cache precisam descartá-lo, senão continuam aceitando ID tokens assinados com a chave antiga.
+
+Vazamento da chave mestra: pare as instâncias, troque `Oidc:MasterKey`, remova a configuração de certificados, rode o mesmo comando e só então inicie as instâncias.
 
 Para testar: suba o Compose, cadastre um cliente público com `redirect-uri` HTTPS (em desenvolvimento, também `http://127.0.0.1` ou `http://[::1]`; o nome `localhost` e o http fora de loopback são recusados), gere `code_verifier` e `code_challenge` (SHA-256 em base64url), abra `/connect/authorize` com `response_type=code`, `code_challenge_method=S256`, `scope=openid email` e troque o `code` em `POST /connect/token` (`application/x-www-form-urlencoded`).
 

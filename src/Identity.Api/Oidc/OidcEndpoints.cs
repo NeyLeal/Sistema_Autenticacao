@@ -25,6 +25,7 @@ internal static class OidcEndpoints
 {
     private const string StampProperty = "stamp";
     private const string AuthenticatedAtProperty = "auth_time";
+    private const string AudiencesProperty = "audiences";
     private const string LoginPath = "/entrar";
     private const string ReturnParameter = "retorno";
 
@@ -46,6 +47,12 @@ internal static class OidcEndpoints
             });
         routes.MapMethods(OidcServer.EndSessionPath, [HttpMethods.Get, HttpMethods.Post], EndSessionAsync)
             .WithMetadata(new AnonymousRequestLimit())
+            .AllowAnonymous();
+        routes.MapPost(OidcServer.RevocationPath, () => Results.BadRequest())
+            .WithMetadata(new ServiceRequestLimit())
+            .AllowAnonymous();
+        routes.MapPost(OidcServer.IntrospectionPath, () => Results.BadRequest())
+            .WithMetadata(new ServiceRequestLimit())
             .AllowAnonymous();
     }
 
@@ -100,13 +107,15 @@ internal static class OidcEndpoints
             CreationDate = now
         };
         descriptor.Scopes.UnionWith(scopes);
+        var audiences = await AudiencesAsync(applications, application, http.RequestAborted);
+        descriptor.Properties[AudiencesProperty] = JsonSerializer.SerializeToElement(audiences);
         descriptor.Properties[StampProperty] = JsonSerializer.SerializeToElement(Fingerprint(session.Account.SecurityStamp));
         descriptor.Properties[AuthenticatedAtProperty] =
             JsonSerializer.SerializeToElement(session.AuthenticatedAt.ToUnixTimeSeconds());
 
         var authorization = await authorizations.CreateAsync(descriptor, http.RequestAborted);
         var authorizationId = await authorizations.GetIdAsync(authorization, http.RequestAborted);
-        var principal = BuildPrincipal(session.Account, session.AuthenticatedAt, scopes, authorizationId!);
+        var principal = BuildPrincipal(session.Account, session.AuthenticatedAt, scopes, authorizationId!, audiences);
 
         return Results.SignIn(principal, properties: null, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -116,10 +125,20 @@ internal static class OidcEndpoints
         IOidcAccounts accounts,
         IOpenIddictAuthorizationManager authorizations,
         IOpenIddictTokenManager tokens,
+        IOpenIddictApplicationManager applications,
         ILoggerFactory loggers,
         TimeProvider clock)
     {
         var request = http.GetOpenIddictServerRequest();
+
+        if (request is not null && request.IsClientCredentialsGrantType())
+        {
+            return await IssueServiceTokenAsync(
+                request,
+                applications,
+                loggers.CreateLogger("Identity.Api.Oidc.Exchange"),
+                http.RequestAborted);
+        }
 
         if (request is null || !(request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType()))
         {
@@ -170,7 +189,8 @@ internal static class OidcEndpoints
             return Refuse(Errors.InvalidGrant, "O token não é mais válido.");
         }
 
-        var principal = BuildPrincipal(account, authenticatedAt, presented.GetScopes(), authorizationId);
+        var audiences = properties.TryGetValue(AudiencesProperty, out var stored) ? Strings(stored) : [];
+        var principal = BuildPrincipal(account, authenticatedAt, presented.GetScopes(), authorizationId, audiences);
         var remaining = expiresAt - now;
 
         if (remaining > TimeSpan.Zero)
@@ -186,12 +206,15 @@ internal static class OidcEndpoints
     private static async Task<IResult> UserInfoAsync(
         HttpContext http,
         IOidcAccounts accounts,
+        IOpenIddictAuthorizationManager authorizations,
         TimeProvider clock)
     {
         var authentication = await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         var principal = authentication.Principal;
 
-        if (principal is null || !Guid.TryParse(principal.GetClaim(Claims.Subject), out var personId))
+        if (principal is null
+            || !await IsPersonAsync(principal, authorizations, http.RequestAborted)
+            || !Guid.TryParse(principal.GetClaim(Claims.Subject), out var personId))
         {
             return Refuse(Errors.InvalidToken, "O token de acesso não é válido.", challenge: true);
         }
@@ -212,6 +235,34 @@ internal static class OidcEndpoints
         }
 
         return Results.Json(claims);
+    }
+
+    private static async Task<bool> IsPersonAsync(
+        ClaimsPrincipal principal,
+        IOpenIddictAuthorizationManager authorizations,
+        CancellationToken cancellationToken)
+    {
+        if (principal.GetClaim(OidcClaims.SubjectKind) is { } kind)
+        {
+            return kind == OidcClaims.Person;
+        }
+
+        var authorizationId = principal.GetAuthorizationId();
+        var authorization = authorizationId is null
+            ? null
+            : await authorizations.FindByIdAsync(authorizationId, cancellationToken);
+
+        if (authorization is null)
+        {
+            return false;
+        }
+
+        var properties = await authorizations.GetPropertiesAsync(authorization, cancellationToken);
+
+        return properties.ContainsKey(StampProperty)
+            && properties.ContainsKey(AuthenticatedAtProperty)
+            && await authorizations.GetSubjectAsync(authorization, cancellationToken)
+                == principal.GetClaim(Claims.Subject);
     }
 
     private static async Task<IResult> EndSessionAsync(
@@ -283,7 +334,8 @@ internal static class OidcEndpoints
         OidcAccount account,
         DateTimeOffset authenticatedAt,
         IEnumerable<string> scopes,
-        string authorizationId)
+        string authorizationId,
+        string[] audiences)
     {
         var identity = new ClaimsIdentity(
             OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
@@ -303,15 +355,80 @@ internal static class OidcEndpoints
             identity.AddClaim(new Claim(Claims.EmailVerified, account.EmailVerified ? "true" : "false", ClaimValueTypes.Boolean));
         }
 
+        identity.AddClaim(new Claim(OidcClaims.SubjectKind, OidcClaims.Person));
+
         var principal = new ClaimsPrincipal(identity);
         principal.SetScopes(granted);
+        principal.SetResources(audiences);
         principal.SetAuthorizationId(authorizationId);
-        principal.SetDestinations(claim => claim.Type == Claims.Subject
+        principal.SetDestinations(claim => claim.Type == OidcClaims.SubjectKind
+            ? [Destinations.AccessToken]
+            : claim.Type == Claims.Subject
             ? [Destinations.AccessToken, Destinations.IdentityToken]
             : [Destinations.IdentityToken]);
 
         return principal;
     }
+
+    private static async Task<IResult> IssueServiceTokenAsync(
+        OpenIddictRequest request,
+        IOpenIddictApplicationManager applications,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var application = string.IsNullOrEmpty(request.ClientId)
+            ? null
+            : await applications.FindByClientIdAsync(request.ClientId, cancellationToken);
+
+        if (application is null
+            || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, cancellationToken)
+            || !await applications.HasPermissionAsync(application, Permissions.GrantTypes.ClientCredentials, cancellationToken))
+        {
+            return Refuse(Errors.UnauthorizedClient, "O cliente não pode usar esta concessão.");
+        }
+
+        var scopes = request.GetScopes();
+        var audiences = await AudiencesAsync(applications, application, cancellationToken);
+        var permissions = await applications.GetPermissionsAsync(application, cancellationToken);
+
+        if (scopes.Length == 0
+            || audiences.Length == 0
+            || scopes.Any(scope => scope is Scopes.OpenId or Scopes.Profile or Scopes.Email or Scopes.OfflineAccess
+                || !permissions.Contains(Permissions.Prefixes.Scope + scope)))
+        {
+            return Refuse(Errors.InvalidScope, "Escopo de serviço não permitido.");
+        }
+
+        var identity = new ClaimsIdentity(
+            OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
+            Claims.Name,
+            Claims.Role);
+        identity.AddClaim(new Claim(Claims.Subject, request.ClientId!));
+        identity.AddClaim(new Claim(OidcClaims.SubjectKind, OidcClaims.Service));
+
+        var principal = new ClaimsPrincipal(identity);
+        principal.SetScopes(scopes);
+        principal.SetResources(audiences);
+        principal.SetDestinations(_ => [Destinations.AccessToken]);
+        OidcAudit.TokensIssued(logger, request.ClientId!, "servico", request.GrantType ?? string.Empty);
+
+        return Results.SignIn(principal, properties: null, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    private static async Task<string[]> AudiencesAsync(
+        IOpenIddictApplicationManager applications,
+        object application,
+        CancellationToken cancellationToken)
+    {
+        var properties = await applications.GetPropertiesAsync(application, cancellationToken);
+
+        return properties.TryGetValue(ClientProperties.Audiences, out var value) ? Strings(value) : [];
+    }
+
+    private static string[] Strings(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Array
+            ? [.. value.EnumerateArray().Select(item => item.GetString()!)]
+            : [];
 
     private static async Task<byte[]?> SessionHashAsync(HttpContext http)
     {

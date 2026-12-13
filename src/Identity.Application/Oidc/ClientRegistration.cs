@@ -10,7 +10,10 @@ public sealed record ClientRegistrationRequest(
     bool Confidential,
     bool AllowRefresh,
     IReadOnlyList<string> RedirectUris,
-    IReadOnlyList<string> PostLogoutRedirectUris);
+    IReadOnlyList<string> PostLogoutRedirectUris,
+    bool IsResource = false,
+    IReadOnlyList<string>? Audiences = null,
+    IReadOnlyList<string>? ServiceScopes = null);
 
 public sealed record NewClient(
     string ClientId,
@@ -18,7 +21,10 @@ public sealed record NewClient(
     string? Secret,
     bool AllowRefresh,
     IReadOnlyList<string> RedirectUris,
-    IReadOnlyList<string> PostLogoutRedirectUris)
+    IReadOnlyList<string> PostLogoutRedirectUris,
+    bool IsResource,
+    IReadOnlyList<string> Audiences,
+    IReadOnlyList<string> ServiceScopes)
 {
     public override string ToString() => nameof(NewClient);
 }
@@ -29,7 +35,10 @@ public enum ClientRegistrationStatus
     InvalidClientId,
     InvalidDisplayName,
     InvalidRedirectUri,
-    DuplicateClientId
+    DuplicateClientId,
+    InvalidAudience,
+    InvalidServiceScope,
+    InvalidCombination
 }
 
 public sealed record ClientRegistrationResult(ClientRegistrationStatus Status, string? Secret)
@@ -41,6 +50,8 @@ public interface IClientStore
 {
     Task<bool> ExistsAsync(string clientId, CancellationToken cancellationToken);
 
+    Task<bool> IsResourceAsync(string clientId, CancellationToken cancellationToken);
+
     Task<bool> TryCreateAsync(NewClient client, CancellationToken cancellationToken);
 }
 
@@ -49,6 +60,11 @@ public sealed partial class RegisterClient(IClientStore store, bool allowLoopbac
     public const int SecretBytes = 32;
     public const int MaximumDisplayNameLength = 100;
     public const int MaximumUris = 20;
+
+    private static readonly HashSet<string> PersonalScopes = new(StringComparer.Ordinal)
+    {
+        "openid", "profile", "email", "offline_access", "address", "phone", "roles"
+    };
 
     public async Task<ClientRegistrationResult> HandleAsync(
         ClientRegistrationRequest request,
@@ -66,7 +82,26 @@ public sealed partial class RegisterClient(IClientStore store, bool allowLoopbac
             return Refused(ClientRegistrationStatus.InvalidDisplayName);
         }
 
-        if (request.RedirectUris.Count is 0 or > MaximumUris
+        var audiences = (request.Audiences ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var serviceScopes = (request.ServiceScopes ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var service = serviceScopes.Length > 0;
+
+        if ((request.ServiceScopes is not null && !service)
+            || serviceScopes.Any(scope => !ServiceScopePattern().IsMatch(scope) || PersonalScopes.Contains(scope)))
+        {
+            return Refused(ClientRegistrationStatus.InvalidServiceScope);
+        }
+
+        if (((service || request.IsResource) && !request.Confidential)
+            || (service && (request.RedirectUris.Count > 0
+                || request.PostLogoutRedirectUris.Count > 0
+                || request.AllowRefresh)))
+        {
+            return Refused(ClientRegistrationStatus.InvalidCombination);
+        }
+
+        if ((request.RedirectUris.Count == 0 && !service && !request.IsResource)
+            || request.RedirectUris.Count > MaximumUris
             || request.PostLogoutRedirectUris.Count > MaximumUris
             || request.RedirectUris.Concat(request.PostLogoutRedirectUris)
                 .Any(uri => !ClientUriRules.IsAcceptable(uri, allowLoopbackHttp)))
@@ -79,6 +114,19 @@ public sealed partial class RegisterClient(IClientStore store, bool allowLoopbac
             return Refused(ClientRegistrationStatus.DuplicateClientId);
         }
 
+        if (audiences.Length > MaximumUris || (service && audiences.Length == 0))
+        {
+            return Refused(ClientRegistrationStatus.InvalidAudience);
+        }
+
+        foreach (var audience in audiences)
+        {
+            if (!await store.IsResourceAsync(audience, cancellationToken))
+            {
+                return Refused(ClientRegistrationStatus.InvalidAudience);
+            }
+        }
+
         var secret = request.Confidential ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(SecretBytes)) : null;
         var created = await store.TryCreateAsync(
             new NewClient(
@@ -87,7 +135,10 @@ public sealed partial class RegisterClient(IClientStore store, bool allowLoopbac
                 secret,
                 request.AllowRefresh,
                 [.. request.RedirectUris.Distinct(StringComparer.Ordinal)],
-                [.. request.PostLogoutRedirectUris.Distinct(StringComparer.Ordinal)]),
+                [.. request.PostLogoutRedirectUris.Distinct(StringComparer.Ordinal)],
+                request.IsResource,
+                audiences,
+                serviceScopes),
             cancellationToken);
 
         return created
@@ -97,6 +148,9 @@ public sealed partial class RegisterClient(IClientStore store, bool allowLoopbac
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex ClientIdPattern();
+
+    [GeneratedRegex(@"^[a-z][a-z0-9_.:-]{1,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ServiceScopePattern();
 
     private static ClientRegistrationResult Refused(ClientRegistrationStatus status) => new(status, null);
 }

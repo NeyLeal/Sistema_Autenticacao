@@ -19,6 +19,27 @@ internal static partial class OidcAudit
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cliente OIDC registrado: cliente {ClientId}, tipo {ClientType}")]
     public static partial void ClientRegistered(ILogger logger, string clientId, string clientType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Token OIDC revogado: cliente {ClientId}, referência {Reference}")]
+    public static partial void TokenRevoked(ILogger logger, string clientId, string reference);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Revogação OIDC: cliente {ClientId}, resultado {Result}")]
+    public static partial void RevocationAnswered(ILogger logger, string clientId, string result);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Introspecção OIDC: cliente {ClientId}, resultado {Result}")]
+    public static partial void IntrospectionAnswered(ILogger logger, string clientId, string result);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rotação de emergência das chaves OIDC concluída: chaves {SigningKeyId} e {EncryptionKeyId}")]
+    public static partial void EmergencyRotation(ILogger logger, Guid signingKeyId, Guid encryptionKeyId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Rotação de emergência das chaves OIDC falhou: {Reason}")]
+    public static partial void EmergencyRotationFailed(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Revogação OIDC não concluída: cliente {ClientId}, motivo {Reason}")]
+    public static partial void RevocationFailed(ILogger logger, string clientId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Coordenação das chaves OIDC indisponível: {Reason}")]
+    public static partial void KeyGateUnavailable(ILogger logger, string reason);
 }
 
 internal sealed class RefreshReuseAudit(
