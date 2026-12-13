@@ -17,6 +17,11 @@ if (args is [ClientRegistrationCommand.Name, ..])
     return await ClientRegistrationCommand.RunAsync(args, Console.Out);
 }
 
+if (args is [EmergencyKeyRotationCommand.Name, ..])
+{
+    return await EmergencyKeyRotationCommand.RunAsync(args, Console.Out);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.AddFilter("OpenIddict", LogLevel.Warning);
@@ -39,6 +44,7 @@ app.UseHttpsRedirection();
 app.UseStatusCodePages();
 app.UseMiddleware<AnonymousRequestLimitMiddleware>();
 app.UseMiddleware<ConnectRequestMiddleware>();
+app.UseMiddleware<OidcKeyGateMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 

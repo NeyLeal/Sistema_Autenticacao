@@ -161,6 +161,9 @@ public sealed class OidcRulesTests
         public Task<bool> ExistsAsync(string clientId, CancellationToken cancellationToken) =>
             Task.FromResult(Created.Any(client => client.ClientId == clientId));
 
+        public Task<bool> IsResourceAsync(string clientId, CancellationToken cancellationToken) =>
+            Task.FromResult(Created.Any(client => client.ClientId == clientId && client.IsResource));
+
         public Task<bool> TryCreateAsync(NewClient client, CancellationToken cancellationToken)
         {
             Created.Add(client);

@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddSessions();
         services.AddPasswordRecovery();
         services.AddOidcStorage();
+        services.AddSingleton<IOidcKeyGate>(new OidcKeyGate(connectionString));
         services.AddHostedService<ExpiredRecordsCleanup>();
         services.AddHealthChecks().AddDbContextCheck<AuthDbContext>(DatabaseCheckName, tags: [ReadinessTag]);
         services.Configure<HealthCheckServiceOptions>(options =>
@@ -65,9 +66,12 @@ public static class DependencyInjection
             .AddCore(core => core
                 .UseEntityFrameworkCore()
                 .UseDbContext<AuthDbContext>()
-                .ReplaceDefaultEntities<Guid>());
+                .ReplaceDefaultEntities<Guid>())
+            .AddCore(core => core.DisableEntityCaching());
         services.AddScoped<IOidcAccounts, OidcAccounts>();
         services.AddScoped<IClientStore, ClientStore>();
+        services.AddScoped<IOidcKeyStore, OidcKeyStore>();
+        services.AddScoped<IOidcRevocation, OidcRevocation>();
 
         return services;
     }

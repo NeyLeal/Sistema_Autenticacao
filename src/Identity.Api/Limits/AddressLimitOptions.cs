@@ -9,6 +9,9 @@ internal sealed class AddressLimitOptions
     [Range(1, 100_000)]
     public int RequestsPerMinutePerAddress { get; set; } = 5;
 
+    [Range(1, 100_000)]
+    public int ServiceRequestsPerMinutePerAddress { get; set; } = 600;
+
     [Range(1, 1_000_000)]
     public int TrackedAddresses { get; set; } = 10_000;
 }

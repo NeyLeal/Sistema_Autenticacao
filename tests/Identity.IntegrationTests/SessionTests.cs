@@ -584,6 +584,8 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
                 "POST /api/v1/contas/redefinicao",
                 "POST /api/v1/contas/registro",
                 "POST /api/v1/sessao",
+                "POST /connect/introspect",
+                "POST /connect/revoke",
                 "POST /connect/token"
             ],
             routes.Where(route => route.Anonymous).Select(route => route.Name).Order(StringComparer.Ordinal));

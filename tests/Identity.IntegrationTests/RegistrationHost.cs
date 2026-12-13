@@ -32,7 +32,8 @@ internal sealed class RegistrationHost : IAsyncDisposable
         string connectionString,
         Dictionary<string, string>? settings = null,
         bool captureEmail = true,
-        string environment = "Production")
+        string environment = "Production",
+        Action<IServiceCollection>? configureServices = null)
     {
         _factory = new ApiFactory(connectionString, environment);
         _configured = _factory.WithWebHostBuilder(builder =>
@@ -54,6 +55,8 @@ internal sealed class RegistrationHost : IAsyncDisposable
                 {
                     services.AddSingleton<IEmailSender>(Mail);
                 }
+
+                configureServices?.Invoke(services);
             });
         });
 
