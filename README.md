@@ -161,8 +161,23 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
 | `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
 | `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
+| `Oidc:Issuer` | Emissor OIDC (HTTPS, sem caminho); sai no `iss` com barra final | obrigatório fora do desenvolvimento |
+| `Oidc:SigningCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de assinatura (arquivo absoluto fora do repositório ou repositório de certificados) | obrigatório fora do desenvolvimento |
+| `Oidc:EncryptionCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de cifragem dos tokens | obrigatório fora do desenvolvimento |
 
 Para encerrar: `docker compose -f deploy/docker-compose.yml down` (com `-v`, os dados do banco são apagados).
+
+### Provedor OpenID Connect
+
+A API emite tokens pelo fluxo de código com PKCE S256 (`/connect/authorize`, `/connect/token`, `/connect/userinfo`, `/connect/endsession`; descoberta em `/.well-known/openid-configuration`). Sem sessão, o autorizador envia a pessoa para `/entrar` com o caminho de retorno; o portal precisa retomá-lo depois do login. O `sub` é o identificador da pessoa. Access token e ID token valem 10 minutos; o refresh token vale 7 dias contados do login, gira a cada uso e o reuso revoga a autorização.
+
+Cadastro de cliente (o segredo de cliente confidencial aparece uma única vez):
+
+```powershell
+dotnet run --project src/Identity.Api -- registrar-cliente <client-id> <publico|confidencial> <nome> <redirect-uri>[,...] [<logout-uri>[,...]] [--refresh]
+```
+
+Para testar: suba o Compose, cadastre um cliente público com `redirect-uri` HTTPS (em desenvolvimento, também `http://127.0.0.1` ou `http://[::1]`; o nome `localhost` e o http fora de loopback são recusados), gere `code_verifier` e `code_challenge` (SHA-256 em base64url), abra `/connect/authorize` com `response_type=code`, `code_challenge_method=S256`, `scope=openid email` e troque o `code` em `POST /connect/token` (`application/x-www-form-urlencoded`).
 
 ## Documentação
 

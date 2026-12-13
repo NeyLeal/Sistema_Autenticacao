@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
     <PackageReference Include="NSec.Cryptography" />
+    <PackageReference Include="OpenIddict.EntityFrameworkCore" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Passwords\common-passwords.txt" LogicalName="Identity.Infrastructure.Passwords.common-passwords.txt" />

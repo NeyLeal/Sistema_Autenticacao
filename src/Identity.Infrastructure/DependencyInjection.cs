@@ -1,12 +1,14 @@
 using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Application.Limits;
+using Identity.Application.Oidc;
 using Identity.Application.Recovery;
 using Identity.Application.Registrations;
 using Identity.Application.Sessions;
 using Identity.Infrastructure.Accounts;
 using Identity.Infrastructure.Email;
 using Identity.Infrastructure.Maintenance;
+using Identity.Infrastructure.Oidc;
 using Identity.Infrastructure.Passwords;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Recovery;
@@ -43,6 +45,7 @@ public static class DependencyInjection
         services.AddRegistrations(configuration);
         services.AddSessions();
         services.AddPasswordRecovery();
+        services.AddOidcStorage();
         services.AddHostedService<ExpiredRecordsCleanup>();
         services.AddHealthChecks().AddDbContextCheck<AuthDbContext>(DatabaseCheckName, tags: [ReadinessTag]);
         services.Configure<HealthCheckServiceOptions>(options =>
@@ -52,6 +55,19 @@ public static class DependencyInjection
                 registration.Timeout = DatabaseCheckTimeout;
             }
         });
+
+        return services;
+    }
+
+    public static IServiceCollection AddOidcStorage(this IServiceCollection services)
+    {
+        services.AddOpenIddict()
+            .AddCore(core => core
+                .UseEntityFrameworkCore()
+                .UseDbContext<AuthDbContext>()
+                .ReplaceDefaultEntities<Guid>());
+        services.AddScoped<IOidcAccounts, OidcAccounts>();
+        services.AddScoped<IClientStore, ClientStore>();
 
         return services;
     }

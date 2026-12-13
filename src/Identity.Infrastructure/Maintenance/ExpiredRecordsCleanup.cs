@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OpenIddict.Abstractions;
 
 namespace Identity.Infrastructure.Maintenance;
 
@@ -15,6 +16,8 @@ internal sealed partial class ExpiredRecordsCleanup(
     TimeProvider clock,
     ILogger<ExpiredRecordsCleanup> logger) : BackgroundService
 {
+    private static readonly TimeSpan TokenRetention = TimeSpan.FromDays(8);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(options.Value.CleanupIntervalMilliseconds));
@@ -36,6 +39,9 @@ internal sealed partial class ExpiredRecordsCleanup(
             await services.GetRequiredService<IPendingRegistrationStore>().DeleteExpiredAsync(now, stoppingToken);
             await services.GetRequiredService<ISessionStore>().DeleteExpiredAsync(now, stoppingToken);
             await services.GetRequiredService<IPasswordResetStore>().DeleteExpiredAsync(now, stoppingToken);
+            var pruneBefore = now - TokenRetention;
+            await services.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(pruneBefore, stoppingToken);
+            await services.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(pruneBefore, stoppingToken);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
