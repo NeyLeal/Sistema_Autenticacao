@@ -85,6 +85,8 @@ Requisitos: Node.js 24.15 ou mais novo, com a API no ar em `https://localhost:54
    npm --prefix src/Identity.Web run dev
    ```
 
+Depois de entrar (ou com a sessão já aberta), `/entrar` retoma o `retorno` enviado pelo autorizador, e em desenvolvimento e preview `/connect/` passa pelo mesmo proxy de `/api`.
+
 3. Para conferir: `npm --prefix src/Identity.Web run lint`, `run typecheck`, `run test` e `run build`. O `run preview` serve o build em `https://localhost:4173` com a política de conteúdo restrita.
 
 Os testes de ponta a ponta (`tests/Identity.E2E`) usam o Microsoft Edge já instalado, o portal em `preview` e a API ligada ao Compose. Faça o build antes e suba a API com um limite alto, para os fluxos não esbarrarem nele:
@@ -102,7 +104,7 @@ npm --prefix tests/Identity.E2E ci
 npm --prefix tests/Identity.E2E test
 ```
 
-O teste do limite de pedidos só roda com `PORTAL_E2E_LIMITE=1` e a API no limite padrão. As capturas de tela só são gravadas quando `PORTAL_E2E_CAPTURAS` aponta para uma pasta fora do repositório.
+O teste do retorno ao autorizador só roda com `PORTAL_E2E_CLIENT_ID` apontando para um cliente público registrado (`registrar-cliente`) com o redirect `http://127.0.0.1:9123/retorno`. O teste do limite de pedidos só roda com `PORTAL_E2E_LIMITE=1` e a API no limite padrão. As capturas de tela só são gravadas quando `PORTAL_E2E_CAPTURAS` aponta para uma pasta fora do repositório.
 
 ### Registro, confirmação e convite
 

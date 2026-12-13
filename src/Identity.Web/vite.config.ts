@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { Agent } from 'node:https'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import type { ProxyOptions } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 const apiTarget = 'https://localhost:5443'
@@ -27,15 +28,27 @@ function requiredFile(variable: string): Buffer {
   return readFileSync(path)
 }
 
+const omitQueryFromFailureLog: ProxyOptions['configure'] = (proxy) => {
+  proxy.on('error', (_error, request) => {
+    request.url = request.url?.split('?')[0]
+  })
+}
+
 function localHttps() {
   const cert = requiredFile('PORTAL_CERT_PATH')
   const key = requiredFile('PORTAL_KEY_PATH')
 
+  const toApi = {
+    target: apiTarget,
+    agent: new Agent({ ca: cert }),
+    secure: true,
+    changeOrigin: false,
+    configure: omitQueryFromFailureLog,
+  }
+
   return {
     https: { cert, key },
-    proxy: {
-      '/api/': { target: apiTarget, agent: new Agent({ ca: cert }), secure: true, changeOrigin: false },
-    },
+    proxy: { '/api/': toApi, '/connect/': toApi },
   }
 }
 

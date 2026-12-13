@@ -10,13 +10,17 @@ import { SubmitButton } from '../components/SubmitButton'
 import { looksLikeEmail } from '../feedback/email'
 import { invalidEmailMessage, missingPasswordMessage } from '../feedback/feedback'
 import { useFocusOnError } from '../hooks/useFocusOnError'
+import { useLeaveSignIn } from '../hooks/useLeaveSignIn'
 import { useRedirectWhenSignedIn } from '../hooks/useRedirectWhenSignedIn'
 import { useSubmission } from '../hooks/useSubmission'
+import { readReturnPath } from '../security/returnPath'
 import { arrivesSignedOut, noticeFrom } from './notices'
 
 export function SignInPage() {
   const navigate = useNavigate()
-  const { state } = useLocation() as { state: unknown }
+  const { state, search } = useLocation() as { state: unknown; search: string }
+  const returnPath = readReturnPath(search)
+  const leave = useLeaveSignIn(returnPath)
   const [notice, setNotice] = useState(() => noticeFrom(state))
   const [checksSession] = useState(() => !arrivesSignedOut(state))
   const [email, setEmail] = useState('')
@@ -27,15 +31,15 @@ export function SignInPage() {
   const formErrorRef = useRef<HTMLDivElement>(null)
   const { pending, remainingSeconds, feedback, reject, submit } = useSubmission()
 
-  const keepOnThisPage = useRedirectWhenSignedIn(checksSession)
+  const keepOnThisPage = useRedirectWhenSignedIn(checksSession, returnPath)
 
   useFocusOnError(feedback, { email: emailRef, password: passwordRef, form: formErrorRef })
 
   useEffect(() => {
     if (state !== null) {
-      void navigate('/entrar', { replace: true, state: null })
+      void navigate({ pathname: '/entrar', search: returnPath === null ? '' : search }, { replace: true, state: null })
     }
-  }, [state, navigate])
+  }, [state, search, returnPath, navigate])
 
   function handleSubmit(event: SyntheticEvent) {
     event.preventDefault()
@@ -57,7 +61,7 @@ export function SignInPage() {
     void submit(() => signIn({ email: address, senha: passwordText }), {
       onSuccess: () => {
         setPasswordText('')
-        void navigate('/')
+        leave()
       },
     })
   }
