@@ -31,7 +31,7 @@ Requisitos: SDK do .NET 10, Docker com Compose e PowerShell. Rode os comandos na
    $senhaAdmin = $config.MSSQL_SA_PASSWORD
    $senhaApp = $config.AUTH_APP_PASSWORD
    $env:AUTH_APP_PASSWORD = $senhaApp
-   docker compose -f deploy/docker-compose.yml exec -e AUTH_APP_PASSWORD sqlserver bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -I -f 65001 -v AUTH_DB=SistemaAutenticacao AUTH_APP_LOGIN=sistema_autenticacao_app -i /opt/sql/criar-banco.sql'
+   docker compose -f deploy/docker-compose.yml exec -e AUTH_APP_PASSWORD sqlserver bash /opt/sql/criar-banco.sh
    Remove-Item Env:AUTH_APP_PASSWORD
    ```
 
@@ -161,7 +161,7 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
 | `DataProtection:KeysPath` | Pasta das chaves que protegem o cookie (caminho absoluto, fora do repositório) | pasta de dados locais do usuário |
 | `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
-| `RateLimits:ServiceRequestsPerMinutePerAddress` | Pedidos por minuto por endereço em revogação e introspecção e, em contagem separada, na descoberta e no JWKS | 600 |
+| `RateLimits:ServiceRequestsPerMinutePerAddress` | Pedidos por minuto por endereço em revogação, introspecção, decisão de autorização e descoberta com JWKS, cada grupo com contagem própria | 600 |
 | `Oidc:MasterKey` | Chave mestra (32 bytes em base64), nunca em arquivo versionado; liga as chaves geradas e rotacionadas pelo servidor | sem rotação |
 | `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
 | `Hashing:MaximumConcurrency` | Cálculos de senha simultâneos | 4 |
@@ -186,6 +186,31 @@ dotnet run --project src/Identity.Api -- registrar-cliente <client-id> <publico|
 - **Serviço** (`--servico`): cliente confidencial, sem URIs, que usa `client_credentials` só com os escopos cadastrados; exige `--audiencias`.
 
 Só clientes cadastrados a partir desta versão recebem a permissão de revogação.
+
+#### Papéis e permissões
+
+Cada recurso tem os próprios papéis e permissões (nomes de 2 a 64 caracteres: letra minúscula seguida de letras, números, `_ . : -`). A administração é por comando, na máquina do servidor:
+
+```powershell
+dotnet run --project src/Identity.Api -- gerir-autorizacao criar-permissao <recurso> <permissao>
+dotnet run --project src/Identity.Api -- gerir-autorizacao criar-papel <recurso> <papel>
+dotnet run --project src/Identity.Api -- gerir-autorizacao incluir-permissao <recurso> <papel> <permissao>
+dotnet run --project src/Identity.Api -- gerir-autorizacao atribuir-papel <recurso> <papel> <e-mail> [<organizacao-id>]
+dotnet run --project src/Identity.Api -- gerir-autorizacao listar <recurso> [<e-mail> [<organizacao-id>]]
+dotnet run --project src/Identity.Api -- gerir-autorizacao permitir-papeis <client-id>
+```
+
+`retirar-permissao`, `remover-papel` e `retirar-papeis` desfazem as ações. Cliente liberado por `permitir-papeis` pode pedir o escopo `roles`; o userinfo e a introspecção passam a trazer `roles` e `permissions` do recurso de destino. O recurso também pode perguntar uma permissão por vez:
+
+```http
+POST /api/v1/autorizacao/decisao
+Authorization: Basic <client-id:segredo do recurso em base64>
+Content-Type: application/json
+
+{"sub":"<sub da pessoa>","permissao":"pedidos.ler"}
+```
+
+A resposta é `{"permitido":true}` ou `{"permitido":false}`. Qualquer outra resposta deve ser tratada como negada. Só pessoas recebem permissão: um `sub` igual ao `client-id` de um cliente cadastrado é sempre negado. Em banco já existente, rode de novo o passo 3 da instalação local, que chama `bash /opt/sql/criar-banco.sh` e valida os valores antes do SQL (cria o esquema `audit`, retira a permissão de apagar eventos e libera só o expurgo dos vencidos) antes de aplicar a migração.
 
 #### Chaves de assinatura e de cifragem
 

@@ -1,6 +1,8 @@
+using Identity.Application.AccessControl;
 using Identity.Application.Recovery;
 using Identity.Application.Registrations;
 using Identity.Application.Sessions;
+using Identity.Domain.AccessControl;
 using Identity.Infrastructure.Registrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -42,6 +44,8 @@ internal sealed partial class ExpiredRecordsCleanup(
             var pruneBefore = now - TokenRetention;
             await services.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(pruneBefore, stoppingToken);
             await services.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(pruneBefore, stoppingToken);
+            await services.GetRequiredService<IAccessStore>()
+                .DeleteExpiredAuditAsync(stoppingToken);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {

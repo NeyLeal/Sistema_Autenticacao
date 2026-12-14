@@ -23,11 +23,14 @@ internal sealed class AnonymousRequestLimitMiddleware(
         options.Value.TrackedAddresses,
         clock);
 
-    private readonly BoundedWindowCounter _serviceCounter = new(
-        options.Value.ServiceRequestsPerMinutePerAddress,
-        Window,
-        options.Value.TrackedAddresses,
-        clock);
+    private readonly BoundedWindowCounter[] _serviceCounters =
+    [
+        .. Enum.GetValues<ServiceRoute>().Select(_ => new BoundedWindowCounter(
+            options.Value.ServiceRequestsPerMinutePerAddress,
+            Window,
+            options.Value.TrackedAddresses,
+            clock))
+    ];
 
     private readonly BoundedWindowCounter _metadataCounter = new(
         options.Value.ServiceRequestsPerMinutePerAddress,
@@ -38,9 +41,9 @@ internal sealed class AnonymousRequestLimitMiddleware(
     public Task InvokeAsync(HttpContext context)
     {
         var metadata = context.GetEndpoint()?.Metadata;
-        var service = metadata?.GetMetadata<ServiceRequestLimit>() is not null;
+        var service = metadata?.GetMetadata<ServiceRequestLimit>();
         var discovery = OidcServer.IsMetadata(context.Request.Path);
-        var limited = discovery || service || metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
+        var limited = discovery || service is not null || metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
 
         if ((limited && !discovery) || metadata?.GetMetadata<NoStoreResponse>() is not null)
         {
@@ -52,7 +55,9 @@ internal sealed class AnonymousRequestLimitMiddleware(
             return next(context);
         }
 
-        var counter = discovery ? _metadataCounter : service ? _serviceCounter : _counter;
+        var counter = discovery
+            ? _metadataCounter
+            : service is null ? _counter : _serviceCounters[(int)service.Route];
 
         if (counter.TryAcquire(ClientAddressPartition.From(context.Connection.RemoteIpAddress)))
         {

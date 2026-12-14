@@ -1,1 +1,2 @@
 src/Identity.Infrastructure/Passwords/common-passwords.txt -text
+*.sh text eol=lf

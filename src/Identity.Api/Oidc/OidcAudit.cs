@@ -40,6 +40,9 @@ internal static partial class OidcAudit
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Coordenação das chaves OIDC indisponível: {Reason}")]
     public static partial void KeyGateUnavailable(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Leitura de papéis e permissões indisponível: {Reason}")]
+    public static partial void GrantsUnavailable(ILogger logger, string reason);
 }
 
 internal sealed class RefreshReuseAudit(

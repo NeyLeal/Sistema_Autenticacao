@@ -31,10 +31,30 @@ public sealed class DatabasePermissionTests(DatabaseFixture database) : IClassFi
     [InlineData("SELECT COUNT(*) FROM dbo.__EFMigrationsHistory")]
     [InlineData("INSERT INTO dbo.__EFMigrationsHistory VALUES (N'x', N'x')")]
     [InlineData("CREATE DATABASE Intruder")]
+    [InlineData("UPDATE audit.AccessAuditEvents SET Result = 0")]
+    [InlineData("DELETE FROM audit.AccessAuditEvents")]
+    [InlineData("TRUNCATE TABLE audit.AccessAuditEvents")]
+    [InlineData("DROP PROCEDURE audit.DeleteExpiredAccessAuditEvents")]
+    [InlineData("ALTER PROCEDURE audit.DeleteExpiredAccessAuditEvents AS DELETE FROM audit.AccessAuditEvents")]
+    [InlineData("CREATE PROCEDURE audit.Intruder AS DELETE FROM audit.AccessAuditEvents")]
+    [InlineData("CREATE TABLE audit.Intruder (Id int)")]
     [InlineData("USE msdb")]
     [InlineData("USE master; CREATE TABLE dbo.Intruder (Id int)")]
     public async Task ApplicationLogin_IsDeniedOutsideItsTables(string statement) =>
         await Assert.ThrowsAsync<SqlException>(() => ScalarAsync(database.ApplicationConnectionString, statement));
+
+    [Fact]
+    public async Task Provisioning_RunAgain_RemovesTheAuditDeletionGrantedBefore()
+    {
+        await ScalarAsync(
+            database.AdministrativeConnectionString,
+            $"GRANT DELETE ON SCHEMA::[audit] TO [{database.LoginName}]");
+
+        await database.RunSetupScriptAsync();
+
+        await Assert.ThrowsAsync<SqlException>(
+            () => ScalarAsync(database.ApplicationConnectionString, "DELETE FROM audit.AccessAuditEvents"));
+    }
 
     [Fact]
     public async Task ApplicationLogin_HasNoPrivilegedRoleAndKeepsThePasswordPolicy()

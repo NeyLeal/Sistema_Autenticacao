@@ -72,7 +72,7 @@ public sealed class DatabaseFixture : IAsyncLifetime
         return new AuthDbContext(options.Options);
     }
 
-    private Task RunSetupScriptAsync()
+    public Task RunSetupScriptAsync()
     {
         var script = File.ReadAllText(Path.Combine(Repository.Root, "deploy", "sql", "criar-banco.sql"))
             .Replace("$(AUTH_DB)", _databaseName, StringComparison.Ordinal)

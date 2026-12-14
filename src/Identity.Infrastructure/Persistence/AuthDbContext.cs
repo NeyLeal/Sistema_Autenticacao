@@ -1,3 +1,4 @@
+using Identity.Domain.AccessControl;
 using Identity.Domain.Accounts;
 using Identity.Domain.Oidc;
 using Identity.Domain.Organizations;
@@ -9,6 +10,7 @@ using Identity.Infrastructure.Accounts;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using OpenIddict.EntityFrameworkCore.Models;
 
 namespace Identity.Infrastructure.Persistence;
 
@@ -16,6 +18,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
     : IdentityUserContext<Account, Guid>(options)
 {
     public const string Schema = "auth";
+    public const string AuditSchema = "audit";
     public const string HistorySchema = "dbo";
     public const string HistoryTable = "__EFMigrationsHistory";
 
@@ -36,6 +39,16 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<OidcKeyState> OidcKeyStates => Set<OidcKeyState>();
 
+    public DbSet<PermissionDefinition> ApplicationPermissions => Set<PermissionDefinition>();
+
+    public DbSet<ApplicationRole> ApplicationRoles => Set<ApplicationRole>();
+
+    public DbSet<RolePermissionLink> ApplicationRolePermissions => Set<RolePermissionLink>();
+
+    public DbSet<ApplicationRoleAssignment> ApplicationRoleAssignments => Set<ApplicationRoleAssignment>();
+
+    public DbSet<AccessAuditEvent> AccessAuditEvents => Set<AccessAuditEvent>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -48,11 +61,93 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         ConfigurePasswordResetTokens(builder);
         ConfigureOidcKeys(builder);
         builder.UseOpenIddict<Guid>();
+        ConfigureAccessControl(builder);
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;
         }
+    }
+
+    private static void ConfigureAccessControl(ModelBuilder builder)
+    {
+        builder.Entity<PermissionDefinition>(permission =>
+        {
+            permission.ToTable("ApplicationPermissions");
+            permission.Property(entity => entity.Id).ValueGeneratedNever();
+            permission.Property(entity => entity.Name)
+                .HasMaxLength(AccessName.MaximumLength)
+                .IsUnicode(false)
+                .IsRequired();
+            permission.Property(entity => entity.CreatedAt);
+            permission.HasAlternateKey(entity => new { entity.Id, entity.ApplicationId });
+            permission.HasIndex(entity => new { entity.ApplicationId, entity.Name }).IsUnique();
+            permission.HasOne<OpenIddictEntityFrameworkCoreApplication<Guid>>()
+                .WithMany()
+                .HasForeignKey(entity => entity.ApplicationId);
+        });
+
+        builder.Entity<ApplicationRole>(role =>
+        {
+            role.ToTable("ApplicationRoles");
+            role.Property(entity => entity.Id).ValueGeneratedNever();
+            role.Property(entity => entity.Name)
+                .HasMaxLength(AccessName.MaximumLength)
+                .IsUnicode(false)
+                .IsRequired();
+            role.Property(entity => entity.CreatedAt);
+            role.HasAlternateKey(entity => new { entity.Id, entity.ApplicationId });
+            role.HasIndex(entity => new { entity.ApplicationId, entity.Name }).IsUnique();
+            role.HasOne<OpenIddictEntityFrameworkCoreApplication<Guid>>()
+                .WithMany()
+                .HasForeignKey(entity => entity.ApplicationId);
+        });
+
+        builder.Entity<RolePermissionLink>(link =>
+        {
+            link.ToTable("ApplicationRolePermissions");
+            link.HasKey(entity => new { entity.RoleId, entity.PermissionId });
+            link.HasOne<ApplicationRole>()
+                .WithMany()
+                .HasForeignKey(entity => new { entity.RoleId, entity.ApplicationId })
+                .HasPrincipalKey(entity => new { entity.Id, entity.ApplicationId });
+            link.HasOne<PermissionDefinition>()
+                .WithMany()
+                .HasForeignKey(entity => new { entity.PermissionId, entity.ApplicationId })
+                .HasPrincipalKey(entity => new { entity.Id, entity.ApplicationId });
+        });
+
+        builder.Entity<ApplicationRoleAssignment>(assignment =>
+        {
+            assignment.ToTable("ApplicationRoleAssignments");
+            assignment.HasKey(entity => new { entity.AccountId, entity.OrganizationId, entity.RoleId });
+            assignment.Property(entity => entity.CreatedAt);
+            assignment.HasOne<OrganizationMembership>()
+                .WithMany()
+                .HasForeignKey(entity => new { entity.AccountId, entity.OrganizationId });
+            assignment.HasOne<ApplicationRole>().WithMany().HasForeignKey(entity => entity.RoleId);
+        });
+
+        builder.Entity<AccessAuditEvent>(audit =>
+        {
+            var actions = string.Join(", ", Enum.GetValues<AccessAuditAction>().Select(action => (int)action));
+            var results = string.Join(", ", Enum.GetValues<AccessAuditResult>().Select(result => (int)result));
+            audit.ToTable("AccessAuditEvents", AuditSchema, table =>
+            {
+                table.HasCheckConstraint("CK_AccessAuditEvents_Action", $"[Action] IN ({actions})");
+                table.HasCheckConstraint("CK_AccessAuditEvents_Result", $"[Result] IN ({results})");
+            });
+            audit.Property(entity => entity.Id).ValueGeneratedNever();
+            audit.Property(entity => entity.OccurredAt);
+            audit.Property(entity => entity.Action);
+            audit.Property(entity => entity.Result);
+            audit.Property(entity => entity.CorrelationId);
+            audit.Property(entity => entity.ApplicationId);
+            audit.Property(entity => entity.RoleId);
+            audit.Property(entity => entity.PermissionId);
+            audit.Property(entity => entity.OrganizationId);
+            audit.HasIndex(entity => entity.OccurredAt);
+        });
     }
 
     private static void ConfigureOidcKeys(ModelBuilder builder)

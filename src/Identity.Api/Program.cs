@@ -1,3 +1,4 @@
+using Identity.Api.AccessControl;
 using Identity.Api.Accounts;
 using Identity.Api.Commands;
 using Identity.Api.Limits;
@@ -22,6 +23,11 @@ if (args is [EmergencyKeyRotationCommand.Name, ..])
     return await EmergencyKeyRotationCommand.RunAsync(args, Console.Out);
 }
 
+if (args is [AccessControlCommand.Name, ..])
+{
+    return await AccessControlCommand.RunAsync(args, Console.Out);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.AddFilter("OpenIddict", LogLevel.Warning);
@@ -32,6 +38,8 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSessionKeys(builder.Configuration, builder.Environment);
 builder.Services.AddSessionAuthentication();
 builder.Services.AddOidcServer(builder.Configuration, builder.Environment);
+builder.Services.AddSingleton<AccessDecisionGate>();
+builder.Services.AddScoped<AccessClaims>();
 builder.Services.AddOptions<AddressLimitOptions>()
     .Bind(builder.Configuration.GetSection(AddressLimitOptions.Section))
     .ValidateDataAnnotations()
@@ -56,6 +64,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 app.MapAccountEndpoints();
 app.MapSessionEndpoints();
 app.MapOidcEndpoints();
+app.MapAccessDecisionEndpoints();
 
 await app.RunAsync();
 

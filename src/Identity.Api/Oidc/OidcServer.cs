@@ -65,7 +65,7 @@ internal static class OidcServer
                 .AllowAuthorizationCodeFlow()
                 .AllowRefreshTokenFlow()
                 .RequireProofKeyForCodeExchange()
-                .RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.OfflineAccess)
+                .RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.Email, Scopes.OfflineAccess, Scopes.Roles)
                 .SetAccessTokenLifetime(AccessTokenLifetime)
                 .SetIdentityTokenLifetime(IdentityTokenLifetime)
                 .SetAuthorizationCodeLifetime(AuthorizationCodeLifetime)
