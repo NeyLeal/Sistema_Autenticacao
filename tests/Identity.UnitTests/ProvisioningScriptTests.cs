@@ -6,10 +6,18 @@ public sealed class ProvisioningScriptTests
 {
     private const int Refused = 64;
     private const string Valid = "Valida-0123456789-0123456789";
+    private const string ClientCall = "SQL_CLIENT_CALLED";
+    private const string FakeClient = $$"""() { printf '{{ClientCall}} %s\n' "$*"; exit 0; }""";
 
     [Theory]
-    [InlineData("AUTH_APP_PASSWORD", "Valida-0123456789'-0123456789")]
-    [InlineData("AUTH_APP_PASSWORD", "Valida-0123456789\n-0123456789")]
+    [InlineData('\'')]
+    [InlineData('\n')]
+    public void Script_RefusesPasswordWithForbiddenCharacterBeforeCallingTheSqlClient(char forbidden)
+    {
+        AssertRefused("AUTH_APP_PASSWORD", string.Join(forbidden, Valid, Valid));
+    }
+
+    [Theory]
     [InlineData("AUTH_APP_PASSWORD", "")]
     [InlineData("AUTH_DB", "banco]; DROP DATABASE master --")]
     [InlineData("AUTH_DB", "banco'")]
@@ -17,21 +25,28 @@ public sealed class ProvisioningScriptTests
     [InlineData("AUTH_APP_LOGIN", "x'")]
     public void Script_RefusesUnsafeValuesBeforeCallingTheSqlClient(string variable, string value)
     {
-        var (code, error) = Run(variable, value);
-
-        Assert.Equal(Refused, code);
-        Assert.Contains(variable, error, StringComparison.Ordinal);
+        AssertRefused(variable, value);
     }
 
     [Fact]
     public void Script_WithSafeValues_ReachesTheSqlClient()
     {
-        var (code, _) = Run("AUTH_APP_PASSWORD", Valid);
+        var (code, output, _) = Run("AUTH_APP_PASSWORD", Valid);
 
-        Assert.NotEqual(Refused, code);
+        Assert.Equal(0, code);
+        Assert.StartsWith($"{ClientCall} /opt/mssql-tools18/bin/sqlcmd ", output, StringComparison.Ordinal);
     }
 
-    private static (int Code, string Error) Run(string variable, string value)
+    private static void AssertRefused(string variable, string value)
+    {
+        var (code, output, error) = Run(variable, value);
+
+        Assert.Equal(Refused, code);
+        Assert.DoesNotContain(ClientCall, output, StringComparison.Ordinal);
+        Assert.Contains(variable, error, StringComparison.Ordinal);
+    }
+
+    private static (int Code, string Output, string Error) Run(string variable, string value)
     {
         var shell = OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe")
@@ -47,11 +62,13 @@ public sealed class ProvisioningScriptTests
         start.Environment.Remove("AUTH_DB");
         start.Environment.Remove("AUTH_APP_LOGIN");
         start.Environment[variable] = value;
+        start.Environment["BASH_FUNC_exec%%"] = FakeClient;
 
         using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit();
 
-        return (process.ExitCode, error);
+        return (process.ExitCode, output.GetAwaiter().GetResult(), error);
     }
 }
