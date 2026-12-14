@@ -579,6 +579,7 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
                 "GET /api/v1/sessao/antiforgery",
                 "GET,POST /connect/authorize",
                 "GET,POST /connect/endsession",
+                "POST /api/v1/autorizacao/decisao",
                 "POST /api/v1/contas/confirmacao",
                 "POST /api/v1/contas/recuperacao",
                 "POST /api/v1/contas/redefinicao",

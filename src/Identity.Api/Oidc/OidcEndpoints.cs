@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Identity.Api.AccessControl;
 using Identity.Api.Limits;
 using Identity.Api.Sessions;
 using Identity.Application.Oidc;
@@ -49,10 +50,10 @@ internal static class OidcEndpoints
             .WithMetadata(new AnonymousRequestLimit())
             .AllowAnonymous();
         routes.MapPost(OidcServer.RevocationPath, () => Results.BadRequest())
-            .WithMetadata(new ServiceRequestLimit())
+            .WithMetadata(new ServiceRequestLimit(ServiceRoute.Revocation))
             .AllowAnonymous();
         routes.MapPost(OidcServer.IntrospectionPath, () => Results.BadRequest())
-            .WithMetadata(new ServiceRequestLimit())
+            .WithMetadata(new ServiceRequestLimit(ServiceRoute.Introspection))
             .AllowAnonymous();
     }
 
@@ -190,7 +191,9 @@ internal static class OidcEndpoints
         }
 
         var audiences = properties.TryGetValue(AudiencesProperty, out var stored) ? Strings(stored) : [];
-        var principal = BuildPrincipal(account, authenticatedAt, presented.GetScopes(), authorizationId, audiences);
+        var scopes = await CurrentScopesAsync(
+            applications, request.ClientId, presented.GetScopes(), http.RequestAborted);
+        var principal = BuildPrincipal(account, authenticatedAt, scopes, authorizationId, audiences);
         var remaining = expiresAt - now;
 
         if (remaining > TimeSpan.Zero)
@@ -207,6 +210,9 @@ internal static class OidcEndpoints
         HttpContext http,
         IOidcAccounts accounts,
         IOpenIddictAuthorizationManager authorizations,
+        IOpenIddictApplicationManager applications,
+        AccessClaims access,
+        ILoggerFactory loggers,
         TimeProvider clock)
     {
         var authentication = await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
@@ -234,7 +240,68 @@ internal static class OidcEndpoints
             claims[Claims.EmailVerified] = account.EmailVerified;
         }
 
+        try
+        {
+            if (await SingleResourceAsync(principal, applications, http.RequestAborted) is { } resource
+                && await access.ForResourceAsync(principal, resource, http.RequestAborted) is { } grants)
+            {
+                if (grants.Roles.Count > 0)
+                {
+                    claims[AccessClaims.Roles] = grants.Roles;
+                }
+
+                if (grants.Permissions.Count > 0)
+                {
+                    claims[AccessClaims.Permissions] = grants.Permissions;
+                }
+            }
+        }
+        catch (Exception exception) when (!http.RequestAborted.IsCancellationRequested)
+        {
+            OidcAudit.GrantsUnavailable(loggers.CreateLogger("Identity.Api.Oidc.UserInfo"), exception.GetType().Name);
+            return Results.Json(
+                new { error = Errors.TemporarilyUnavailable },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
         return Results.Json(claims);
+    }
+
+    private static async Task<string?> SingleResourceAsync(
+        ClaimsPrincipal principal,
+        IOpenIddictApplicationManager applications,
+        CancellationToken cancellationToken)
+    {
+        if (principal.GetAudiences() is not [var audience]
+            || principal.GetPresenters() is not [var presenter]
+            || await applications.FindByClientIdAsync(presenter, cancellationToken) is not { } client)
+        {
+            return null;
+        }
+
+        var registered = await AudiencesAsync(applications, client, cancellationToken);
+
+        return registered.Contains(audience, StringComparer.Ordinal) ? audience : null;
+    }
+
+    private static async Task<string[]> CurrentScopesAsync(
+        IOpenIddictApplicationManager applications,
+        string? clientId,
+        IEnumerable<string> granted,
+        CancellationToken cancellationToken)
+    {
+        var application = string.IsNullOrEmpty(clientId)
+            ? null
+            : await applications.FindByClientIdAsync(clientId, cancellationToken);
+        var permissions = application is null
+            ? []
+            : await applications.GetPermissionsAsync(application, cancellationToken);
+
+        return
+        [
+            .. granted.Where(scope => scope is Scopes.OpenId or Scopes.OfflineAccess
+                || permissions.Contains(Permissions.Prefixes.Scope + scope))
+        ];
     }
 
     private static async Task<bool> IsPersonAsync(
@@ -393,7 +460,7 @@ internal static class OidcEndpoints
 
         if (scopes.Length == 0
             || audiences.Length == 0
-            || scopes.Any(scope => scope is Scopes.OpenId or Scopes.Profile or Scopes.Email or Scopes.OfflineAccess
+            || scopes.Any(scope => scope is Scopes.OpenId or Scopes.Profile or Scopes.Email or Scopes.OfflineAccess or Scopes.Roles
                 || !permissions.Contains(Permissions.Prefixes.Scope + scope)))
         {
             return Refuse(Errors.InvalidScope, "Escopo de serviço não permitido.");

@@ -1,3 +1,4 @@
+using Identity.Application.AccessControl;
 using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Application.Limits;
@@ -5,6 +6,7 @@ using Identity.Application.Oidc;
 using Identity.Application.Recovery;
 using Identity.Application.Registrations;
 using Identity.Application.Sessions;
+using Identity.Infrastructure.AccessControl;
 using Identity.Infrastructure.Accounts;
 using Identity.Infrastructure.Email;
 using Identity.Infrastructure.Maintenance;
@@ -46,6 +48,7 @@ public static class DependencyInjection
         services.AddSessions();
         services.AddPasswordRecovery();
         services.AddOidcStorage();
+        services.AddAccessControl();
         services.AddSingleton<IOidcKeyGate>(new OidcKeyGate(connectionString));
         services.AddHostedService<ExpiredRecordsCleanup>();
         services.AddHealthChecks().AddDbContextCheck<AuthDbContext>(DatabaseCheckName, tags: [ReadinessTag]);
@@ -74,6 +77,13 @@ public static class DependencyInjection
         services.AddScoped<IOidcRevocation, OidcRevocation>();
 
         return services;
+    }
+
+    private static void AddAccessControl(this IServiceCollection services)
+    {
+        services.AddScoped<IAccessStore, AccessStore>();
+        services.AddScoped<ManageAccess>();
+        services.AddScoped<DecideAccess>();
     }
 
     public static IServiceCollection AddAccounts(this IServiceCollection services)

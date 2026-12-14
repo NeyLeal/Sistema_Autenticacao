@@ -1,7 +1,11 @@
+using System.Collections.Immutable;
+using Identity.Api.AccessControl;
+using Identity.Application.AccessControl;
 using Identity.Application.Oidc;
 using Microsoft.AspNetCore;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
+using OpenIddict.Server.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 using static OpenIddict.Server.OpenIddictServerEvents;
 
@@ -22,12 +26,19 @@ internal static class OidcTokenHandlers
         server.AddEventHandler<HandleIntrospectionRequestContext>(handler =>
             handler.UseSingletonHandler<MinimalIntrospection>()
                 .SetOrder(int.MaxValue - 100_000));
+        server.AddEventHandler<HandleIntrospectionRequestContext>(handler =>
+            handler.UseScopedHandler<IntrospectionAccess>()
+                .SetOrder(int.MaxValue - 99_000));
         server.AddEventHandler<ApplyRevocationResponseContext>(handler =>
             handler.UseSingletonHandler<RevocationAudit>()
                 .SetOrder(int.MinValue + 100_000));
         server.AddEventHandler<ApplyIntrospectionResponseContext>(handler =>
             handler.UseSingletonHandler<IntrospectionResult>()
                 .SetOrder(int.MinValue + 100_000));
+        server.AddEventHandler<ApplyIntrospectionResponseContext>(handler =>
+            handler.UseSingletonHandler<IntrospectionUnavailableStatus>()
+                .SetOrder(OpenIddictServerAspNetCoreHandlers
+                    .AttachHttpResponseCode<ApplyIntrospectionResponseContext>.Descriptor.Order + 500));
     }
 }
 
@@ -129,6 +140,40 @@ internal sealed class MinimalIntrospection : IOpenIddictServerHandler<HandleIntr
     }
 }
 
+internal sealed class IntrospectionAccess(AccessClaims access, ILogger<IntrospectionAccess> logger)
+    : IOpenIddictServerHandler<HandleIntrospectionRequestContext>
+{
+    public async ValueTask HandleAsync(HandleIntrospectionRequestContext context)
+    {
+        AccessGrants? grants;
+
+        try
+        {
+            grants = await access.ForResourceAsync(
+                context.GenericTokenPrincipal!,
+                context.Request.ClientId!,
+                context.CancellationToken);
+        }
+        catch (Exception exception) when (!context.CancellationToken.IsCancellationRequested)
+        {
+            OidcAudit.GrantsUnavailable(logger, exception.GetType().Name);
+            context.Reject(Errors.TemporarilyUnavailable, "Tente novamente.");
+            return;
+        }
+
+        if (grants is { Roles.Count: > 0 })
+        {
+            context.Claims[AccessClaims.Roles] = new OpenIddictParameter(grants.Roles.ToImmutableArray<string?>());
+        }
+
+        if (grants is { Permissions.Count: > 0 })
+        {
+            context.Claims[AccessClaims.Permissions] =
+                new OpenIddictParameter(grants.Permissions.ToImmutableArray<string?>());
+        }
+    }
+}
+
 internal sealed class RevocationAudit(ILogger<RevocationAudit> logger)
     : IOpenIddictServerHandler<ApplyRevocationResponseContext>
 {
@@ -176,6 +221,19 @@ internal sealed class IntrospectionResult(ILogger<IntrospectionResult> logger)
         var clientId = TokenRefusalAudit.Clean(context.Request?.ClientId);
         var result = !string.IsNullOrEmpty(error) ? TokenRefusalAudit.Clean(error) : active is true ? "ativo" : "inativo";
         OidcAudit.IntrospectionAnswered(logger, clientId, result);
+
+        return default;
+    }
+}
+
+internal sealed class IntrospectionUnavailableStatus : IOpenIddictServerHandler<ApplyIntrospectionResponseContext>
+{
+    public ValueTask HandleAsync(ApplyIntrospectionResponseContext context)
+    {
+        if (context.Response.Error is Errors.TemporarilyUnavailable && context.Transaction.GetHttpRequest() is { } request)
+        {
+            request.HttpContext.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        }
 
         return default;
     }
