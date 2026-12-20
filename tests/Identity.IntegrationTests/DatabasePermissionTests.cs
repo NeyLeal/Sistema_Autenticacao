@@ -24,6 +24,9 @@ public sealed class DatabasePermissionTests(DatabaseFixture database) : IClassFi
 
     [Theory]
     [InlineData("CREATE TABLE auth.Intruder (Id int)")]
+    [InlineData("INSERT INTO auth.MfaRecoveries (AccountId, TokenHash, IssuedAt, ExpiresAt, CorrelationId) VALUES (NEWID(), 0x00, SYSUTCDATETIME(), SYSUTCDATETIME(), NEWID())")]
+    [InlineData("UPDATE auth.MfaRecoveries SET TokenHash = 0x00")]
+    [InlineData("UPDATE auth.MfaRecoveries SET ExpiresAt = SYSUTCDATETIME()")]
     [InlineData("CREATE TABLE dbo.Intruder (Id int)")]
     [InlineData("ALTER TABLE auth.Accounts ADD Intruder int")]
     [InlineData("DROP TABLE auth.AccountClaims")]
@@ -34,6 +37,8 @@ public sealed class DatabasePermissionTests(DatabaseFixture database) : IClassFi
     [InlineData("UPDATE audit.AccessAuditEvents SET Result = 0")]
     [InlineData("DELETE FROM audit.AccessAuditEvents")]
     [InlineData("TRUNCATE TABLE audit.AccessAuditEvents")]
+    [InlineData("DROP PROCEDURE audit.DeleteExpiredMfaAuditEvents")]
+    [InlineData("DELETE FROM audit.MfaAuditEvents")]
     [InlineData("DROP PROCEDURE audit.DeleteExpiredAccessAuditEvents")]
     [InlineData("ALTER PROCEDURE audit.DeleteExpiredAccessAuditEvents AS DELETE FROM audit.AccessAuditEvents")]
     [InlineData("CREATE PROCEDURE audit.Intruder AS DELETE FROM audit.AccessAuditEvents")]

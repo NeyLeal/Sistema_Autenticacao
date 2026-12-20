@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Identity.Application.Accounts;
 using Identity.Domain.Accounts;
+using Identity.Domain.Mfa;
 using Identity.Infrastructure.Accounts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Routing;
@@ -495,6 +496,7 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
         await host.CreateAccountAsync("boss@example.com");
         using var browser = host.CreateBrowser();
         await browser.TrySignInAsync("boss@example.com");
+        var cookie = browser.Cookies[Browser.SessionCookie];
         var account = await AccountAsync("boss@example.com");
 
         await using (var context = database.CreateAdministrativeContext())
@@ -503,6 +505,20 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
                 setters => setters.SetProperty(m => m.IsAdministrator, true), TestContext.Current.CancellationToken);
         }
 
+        using (var refused = await browser.SendAsync(HttpMethod.Get, Browser.SessionPath))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        }
+
+        await using (var context = database.CreateAdministrativeContext())
+        {
+            await context.Sessions.Where(s => s.AccountId == account.Id).ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    s => s.Methods, AuthenticationMethods.PasswordProof | AuthenticationMethods.Totp),
+                TestContext.Current.CancellationToken);
+        }
+
+        browser.Cookies[Browser.SessionCookie] = cookie;
         using var response = await browser.SendAsync(HttpMethod.Get, Browser.SessionPath);
 
         Assert.Contains(
@@ -576,6 +592,8 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
             [
                 "/health/live",
                 "/health/ready",
+                "DELETE /api/v1/mfa/pendente",
+                "GET /api/v1/mfa/pendente",
                 "GET /api/v1/sessao/antiforgery",
                 "GET,POST /connect/authorize",
                 "GET,POST /connect/endsession",
@@ -584,6 +602,15 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
                 "POST /api/v1/contas/recuperacao",
                 "POST /api/v1/contas/redefinicao",
                 "POST /api/v1/contas/registro",
+                "POST /api/v1/mfa/cadastro/passkey",
+                "POST /api/v1/mfa/cadastro/passkey/opcoes",
+                "POST /api/v1/mfa/cadastro/totp",
+                "POST /api/v1/mfa/cadastro/totp/confirmacao",
+                "POST /api/v1/mfa/pendente/codigo-recuperacao",
+                "POST /api/v1/mfa/pendente/passkey",
+                "POST /api/v1/mfa/pendente/passkey/opcoes",
+                "POST /api/v1/mfa/pendente/recuperacao-operacional",
+                "POST /api/v1/mfa/pendente/totp",
                 "POST /api/v1/sessao",
                 "POST /connect/introspect",
                 "POST /connect/revoke",
@@ -591,7 +618,17 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
             ],
             routes.Where(route => route.Anonymous).Select(route => route.Name).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["DELETE /api/v1/sessao", "GET /api/v1/sessao", "GET,POST /connect/userinfo"],
+            [
+                "DELETE /api/v1/mfa/passkeys/{id}",
+                "DELETE /api/v1/mfa/totp",
+                "DELETE /api/v1/sessao",
+                "GET /api/v1/mfa",
+                "GET /api/v1/sessao",
+                "GET,POST /connect/userinfo",
+                "POST /api/v1/mfa/codigos-recuperacao",
+                "POST /api/v1/mfa/reautenticacao",
+                "POST /api/v1/mfa/reautenticacao/passkey/opcoes"
+            ],
             routes.Where(route => !route.Anonymous).Select(route => route.Name).Order(StringComparer.Ordinal));
     }
 
@@ -641,6 +678,44 @@ public sealed class SessionTests(DatabaseFixture database) : IClassFixture<Datab
         }
 
         Assert.Equal(0, host.Hasher.Verifications);
+    }
+
+    [Fact]
+    public async Task SessionCheckWhileTheAccountIsBeingChanged_WaitsWithoutDeadlock()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var host = new RegistrationHost(database.ApplicationConnectionString);
+        var email = $"waiting-{Guid.NewGuid():N}@example.com";
+        await host.CreateAccountAsync(email);
+        using var browser = host.CreateBrowser();
+        Assert.Equal(HttpStatusCode.NoContent, await browser.TrySignInAsync(email));
+        var account = await AccountAsync(email);
+        await using var context = database.CreateAdministrativeContext();
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellation);
+        await context.Users
+            .Where(user => user.Id == account.Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(user => user.ConcurrencyStamp, Guid.NewGuid().ToString()),
+                cancellation);
+
+        var request = browser.SessionStatusAsync();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        while (await context.Database
+            .SqlQuery<int>($"SELECT COUNT(*) AS Value FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID")
+            .SingleAsync(limit.Token) == 0)
+        {
+            await Task.Delay(50, limit.Token);
+        }
+
+        await context.Sessions
+            .Where(session => session.AccountId == account.Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(session => session.LastUsedAt, host.Clock.GetUtcNow()),
+                cancellation);
+        await transaction.CommitAsync(cancellation);
+
+        Assert.Equal(HttpStatusCode.OK, await request);
     }
 
     private static async Task FailAsync(Browser browser, string email, int times)

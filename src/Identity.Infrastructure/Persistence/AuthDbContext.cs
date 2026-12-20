@@ -1,5 +1,6 @@
 using Identity.Domain.AccessControl;
 using Identity.Domain.Accounts;
+using Identity.Domain.Mfa;
 using Identity.Domain.Oidc;
 using Identity.Domain.Organizations;
 using Identity.Domain.Recovery;
@@ -49,6 +50,18 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<AccessAuditEvent> AccessAuditEvents => Set<AccessAuditEvent>();
 
+    public DbSet<TotpFactor> TotpFactors => Set<TotpFactor>();
+
+    public DbSet<AccountRecoveryCode> RecoveryCodes => Set<AccountRecoveryCode>();
+
+    public DbSet<MfaChallenge> MfaChallenges => Set<MfaChallenge>();
+
+    public DbSet<MfaRecovery> MfaRecoveries => Set<MfaRecovery>();
+
+    public DbSet<MfaAuditEvent> MfaAuditEvents => Set<MfaAuditEvent>();
+
+    public DbSet<IdentityUserPasskey<Guid>> Passkeys => Set<IdentityUserPasskey<Guid>>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -62,6 +75,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         ConfigureOidcKeys(builder);
         builder.UseOpenIddict<Guid>();
         ConfigureAccessControl(builder);
+        ConfigureSecondFactors(builder);
 
         foreach (var foreignKey in builder.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()))
         {
@@ -147,6 +161,96 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             audit.Property(entity => entity.PermissionId);
             audit.Property(entity => entity.OrganizationId);
             audit.HasIndex(entity => entity.OccurredAt);
+        });
+    }
+
+    private static void ConfigureSecondFactors(ModelBuilder builder)
+    {
+        builder.Entity<TotpFactor>(factor =>
+        {
+            factor.ToTable("AccountTotpFactors");
+            factor.HasKey(entity => entity.AccountId);
+            factor.Property(entity => entity.AccountId).ValueGeneratedNever();
+            factor.Property(entity => entity.Nonce).HasMaxLength(12);
+            factor.Property(entity => entity.Ciphertext).HasMaxLength(64);
+            factor.Property(entity => entity.Tag).HasMaxLength(16);
+            factor.Property(entity => entity.Binding).HasMaxLength(OpaqueToken.HashLength);
+            factor.Property(entity => entity.OpeningHash).HasMaxLength(OpaqueToken.HashLength);
+            factor.Property(entity => entity.CreatedAt);
+            factor.Property(entity => entity.CorrelationId);
+            factor.Property(entity => entity.RecoveryId);
+            factor.Property(entity => entity.ConfirmedAt);
+            factor.Property(entity => entity.LastAcceptedStep);
+            factor.HasOne<Account>().WithOne().HasForeignKey<TotpFactor>(entity => entity.AccountId);
+        });
+
+        builder.Entity<AccountRecoveryCode>(code =>
+        {
+            code.ToTable("AccountRecoveryCodes");
+            code.HasKey(entity => new { entity.AccountId, entity.CodeHash });
+            code.Property(entity => entity.CodeHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
+            code.HasOne<Account>().WithMany().HasForeignKey(entity => entity.AccountId);
+        });
+
+        builder.Entity<MfaChallenge>(challenge =>
+        {
+            challenge.ToTable("MfaChallenges");
+            challenge.HasKey(entity => entity.TokenHash);
+            challenge.Property(entity => entity.TokenHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
+            challenge.Property(entity => entity.Purpose);
+            challenge.Property(entity => entity.Operation);
+            challenge.Property(entity => entity.SecurityStamp).HasMaxLength(256).IsRequired();
+            challenge.Property(entity => entity.Binding).HasMaxLength(OpaqueToken.HashLength);
+            challenge.Property(entity => entity.State);
+            challenge.Property(entity => entity.CorrelationId);
+            challenge.Property(entity => entity.RecoveryId);
+            challenge.Property(entity => entity.CreatedAt);
+            challenge.Property(entity => entity.ExpiresAt);
+            challenge.Ignore(entity => entity.IsPending);
+            challenge.HasOne<Account>().WithMany().HasForeignKey(entity => entity.AccountId);
+            challenge.HasIndex(entity => entity.ExpiresAt);
+        });
+
+        builder.Entity<MfaRecovery>(recovery =>
+        {
+            recovery.ToTable("MfaRecoveries");
+            recovery.HasKey(entity => entity.AccountId);
+            recovery.Property(entity => entity.AccountId).ValueGeneratedNever();
+            recovery.Property(entity => entity.TokenHash).HasMaxLength(OpaqueToken.HashLength).IsFixedLength();
+            recovery.Property(entity => entity.IssuedAt);
+            recovery.Property(entity => entity.ExpiresAt);
+            recovery.Property(entity => entity.ConsumedAt);
+            recovery.Property(entity => entity.CorrelationId);
+            recovery.HasOne<Account>().WithOne().HasForeignKey<MfaRecovery>(entity => entity.AccountId);
+        });
+
+        builder.Entity<MfaAuditEvent>(audit =>
+        {
+            var actions = string.Join(", ", Enum.GetValues<MfaAuditAction>().Select(action => (int)action));
+            var results = string.Join(", ", Enum.GetValues<MfaAuditResult>().Select(result => (int)result));
+            audit.ToTable("MfaAuditEvents", AuditSchema, table =>
+            {
+                table.HasCheckConstraint("CK_MfaAuditEvents_Action", $"[Action] IN ({actions})");
+                table.HasCheckConstraint("CK_MfaAuditEvents_Result", $"[Result] IN ({results})");
+            });
+            audit.Property(entity => entity.Id).ValueGeneratedNever();
+            audit.Property(entity => entity.OccurredAt);
+            audit.Property(entity => entity.Action);
+            audit.Property(entity => entity.Result);
+            audit.Property(entity => entity.CorrelationId);
+            audit.Property(entity => entity.RecoveryId);
+            audit.HasIndex(entity => entity.OccurredAt);
+            audit.HasIndex(entity => entity.CorrelationId);
+        });
+
+        builder.Entity<IdentityUserPasskey<Guid>>(passkey =>
+        {
+            passkey.ToTable("AccountPasskeys");
+            passkey.HasKey(entity => entity.CredentialId).IsClustered(false);
+            passkey.Property(entity => entity.CredentialId).HasMaxLength(1023);
+            passkey.OwnsOne(entity => entity.Data).ToJson();
+            passkey.HasOne<Account>().WithMany().HasForeignKey(entity => entity.UserId);
+            passkey.HasIndex(entity => entity.UserId);
         });
     }
 
@@ -250,6 +354,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             session.Property(entity => entity.CreatedAt);
             session.Property(entity => entity.LastUsedAt);
             session.Property(entity => entity.ExpiresAt);
+            session.Property(entity => entity.Methods).HasDefaultValue(AuthenticationMethods.PasswordProof);
             session.HasOne<Account>().WithMany().HasForeignKey(entity => entity.AccountId);
             session.HasIndex(entity => entity.ExpiresAt);
             session.HasIndex(entity => entity.LastUsedAt);

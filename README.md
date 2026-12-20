@@ -4,7 +4,7 @@ Sistema unificado de autenticação e autorização (identidade e acesso), com f
 
 ## Estado
 
-Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor e a recuperação de senha. O portal web (`src/Identity.Web`) usa essas rotas e, por enquanto, roda só no desenvolvimento.
+Fase 1: contas. A API faz o registro com confirmação de e-mail, o convite de administrador por comando, a entrada e a saída com sessão no servidor, a recuperação de senha e o segundo fator (TOTP, passkeys e códigos de recuperação). O portal web (`src/Identity.Web`) usa essas rotas e, por enquanto, roda só no desenvolvimento.
 
 ## Como rodar
 
@@ -161,6 +161,9 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `Smtp:UserName`, `Smtp:Password` | Credenciais, nunca em arquivo versionado | sem autenticação |
 | `DataProtection:KeysPath` | Pasta das chaves que protegem o cookie (caminho absoluto, fora do repositório) | pasta de dados locais do usuário |
 | `RateLimits:RequestsPerMinutePerAddress` | Pedidos por minuto por endereço nas rotas anônimas | 5 |
+| `Mfa:EncryptionKey` | Chave que cifra os segredos TOTP (32 bytes em base64), nunca em arquivo versionado | sem TOTP |
+| `RateLimits:MfaRequestsPerMinutePerAddress`, `:MfaRequestsPerMinutePerAccount` | Pedidos por minuto nas rotas de segundo fator, por endereço e por conta | 20 e 30 |
+| `RateLimits:MfaThrottleAuditsPerMinute` | Teto, por instância, de bloqueios 429 por endereço gravados na trilha de segundo fator | 60 |
 | `RateLimits:ServiceRequestsPerMinutePerAddress` | Pedidos por minuto por endereço em revogação, introspecção, decisão de autorização e descoberta com JWKS, cada grupo com contagem própria | 600 |
 | `Oidc:MasterKey` | Chave mestra (32 bytes em base64), nunca em arquivo versionado; liga as chaves geradas e rotacionadas pelo servidor | sem rotação |
 | `Registration:EmailsPerHourPerRecipient` | Mensagens por hora por destinatário | 3 |
@@ -170,6 +173,34 @@ No desenvolvimento, `dotnet run` já aponta para a caixa de teste. Fora dele, de
 | `Oidc:EncryptionCertificate:Path`, `:Passphrase` ou `:Thumbprint` | Certificado de cifragem dos tokens | obrigatório fora do desenvolvimento sem `Oidc:MasterKey` |
 
 Para encerrar: `docker compose -f deploy/docker-compose.yml down` (com `-v`, os dados do banco são apagados).
+
+### Segundo fator
+
+A conta pode usar TOTP (aplicativo autenticador), passkeys e dez códigos de recuperação de uso único. É obrigatório para administradores e opcional para os demais. As rotas ficam em `/api/v1/mfa`; o portal ainda não tem telas para elas.
+
+- Quem tem fator, ou é administrador, recebe `200` com a etapa pendente em vez da sessão. O cookie `__Host-mfa` vale 10 minutos e só serve para o segundo passo ou para o primeiro cadastro.
+- Incluir ou remover fator e gerar novos códigos pedem antes uma prova recente em `/api/v1/mfa/reautenticacao`.
+- Abrir um cadastro de TOTP ou um desafio de passkey devolve `cerimonia`, um identificador de uso único que a confirmação precisa enviar no corpo. Nas passkeys, as opções do WebAuthn vêm em `opcoes`; na reautenticação, o pedido das opções informa a `operacao`.
+- A chave que cifra os segredos TOTP (32 bytes em base64) fica fora do banco e do repositório, em `Mfa:EncryptionKey`, igual em todas as instâncias. Sem ela, o cadastro e a conferência de TOTP respondem 503. Trocar a chave invalida os cadastros TOTP existentes.
+
+  ```powershell
+  $bytes = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  dotnet user-secrets set "Mfa:EncryptionKey" ([Convert]::ToBase64String($bytes)) --project src/Identity.Api
+  ```
+
+- Quem perdeu os fatores e os códigos depende do operador do servidor. Só emite a autorização quem tem uma credencial administrativa do banco: o login da aplicação pertence ao papel `identity_app`, que não pode criar nem reescrever autorizações de recuperação. Em instalação existente, rode `deploy/sql/criar-banco.sql` de novo para incluir o login no papel. Depois de conferir a identidade da pessoa, o operador informa a própria credencial apenas na sessão do terminal, sem gravá-la na configuração da aplicação:
+
+  ```powershell
+  $env:ConnectionStrings__IdentityOperator = Read-Host 'Conexão do operador'
+  dotnet run --project src/Identity.Api -- recuperar-mfa <email>
+  Remove-Item Env:ConnectionStrings__IdentityOperator
+  ```
+
+  O comando se recusa a rodar com a saída redirecionada, para a autorização não parar em arquivo ou log. Entregue-a uma única vez, direto à pessoa cuja identidade foi conferida, presencialmente ou em chamada de voz ou vídeo em que ela seja reconhecida; nunca por e-mail, chat ou chamado.
+
+  O comando revoga fatores, códigos, sessões e autorizações da conta e mostra uma autorização de uso único, válida por 30 minutos. A pessoa entra com a senha, apresenta a autorização e cadastra um novo fator.
+- A migração `SegundoFator` é aplicada como as demais, fora da inicialização da API (passo 4).
 
 ### Provedor OpenID Connect
 

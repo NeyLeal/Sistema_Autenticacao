@@ -1,5 +1,7 @@
 using Identity.Application.Accounts;
+using Identity.Application.Mfa;
 using Identity.Domain.Accounts;
+using Identity.Domain.Mfa;
 using Identity.Domain.Passwords;
 using Identity.Domain.Security;
 using Identity.Domain.Sessions;
@@ -9,12 +11,17 @@ namespace Identity.Application.Sessions;
 public enum SignInStatus
 {
     SignedIn,
+    SecondFactorRequired,
     InvalidCredentials,
     Busy
 }
 
 public sealed record SignInResult(SignInStatus Status, string? SessionToken)
 {
+    public MfaChallengePurpose Stage { get; init; }
+
+    public IReadOnlyList<string> Methods { get; init; } = [];
+
     public static SignInResult InvalidCredentials { get; } = new(SignInStatus.InvalidCredentials, null);
 
     public static SignInResult Busy { get; } = new(SignInStatus.Busy, null);
@@ -26,6 +33,7 @@ public sealed record SignInResult(SignInStatus Status, string? SessionToken)
 
 public sealed class SignIn(
     ISignInStore accounts,
+    IMfaStore factors,
     IPasswordVerifier passwords,
     IPasswordHashingGate hashing,
     TimeProvider clock)
@@ -61,15 +69,71 @@ public sealed class SignIn(
         var token = OpaqueToken.Generate();
         OpaqueToken.TryHash(token, out var hash);
         OpaqueToken.TryHash(replacedSessionToken, out var replaced);
+
+        if (await factors.FindAccountAsync(candidate.AccountId, cancellationToken)
+            is { RequiresSecondFactor: true } account)
+        {
+            return await RequireSecondFactorAsync(
+                account, verification, token, hash!, replaced, cancellationToken);
+        }
+
         var opening = new SessionOpening(
             AccountSession.Open(hash!, candidate.AccountId, clock.GetUtcNow()),
             verification.VerifiedHash,
             verification.UpgradedHash,
             replaced);
 
-        return await accounts.TryOpenSessionAsync(opening, cancellationToken)
-            ? SignInResult.SignedIn(token)
-            : SignInResult.InvalidCredentials;
+        return await accounts.TryOpenSessionAsync(opening, cancellationToken) switch
+        {
+            SessionOpeningResult.Opened => SignInResult.SignedIn(token),
+            SessionOpeningResult.SecondFactorRequired
+                when await factors.FindAccountAsync(candidate.AccountId, cancellationToken)
+                    is { RequiresSecondFactor: true } current =>
+                await RequireSecondFactorAsync(current, verification, token, hash!, replaced, cancellationToken),
+            _ => SignInResult.InvalidCredentials
+        };
+    }
+
+    private async Task<SignInResult> RequireSecondFactorAsync(
+        MfaAccount account,
+        Verification verification,
+        string token,
+        byte[] hash,
+        byte[]? replaced,
+        CancellationToken cancellationToken)
+    {
+        var stage = account.RecoveryPending
+            ? MfaChallengePurpose.Recovery
+            : account.HasFactor ? MfaChallengePurpose.SecondFactor : MfaChallengePurpose.Enrollment;
+        var opening = new PendingOpening(
+            MfaChallenge.Pending(hash, account.AccountId, stage, account.SecurityStamp, clock.GetUtcNow()),
+            verification.VerifiedHash!,
+            verification.UpgradedHash,
+            replaced);
+
+        if (!await accounts.TryOpenPendingAsync(opening, cancellationToken))
+        {
+            return SignInResult.InvalidCredentials;
+        }
+
+        var methods = new List<string>();
+
+        if (stage == MfaChallengePurpose.SecondFactor)
+        {
+            if (account.HasTotp)
+            {
+                methods.Add("totp");
+            }
+
+            if (account.Passkeys > 0)
+            {
+                methods.Add("passkey");
+            }
+
+            methods.Add("codigo_recuperacao");
+        }
+
+        return new SignInResult(SignInStatus.SecondFactorRequired, token) { Stage = stage, Methods = methods };
     }
 
     private async Task<Verification?> VerifyAsync(

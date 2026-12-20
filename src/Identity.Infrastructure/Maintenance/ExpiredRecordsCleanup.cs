@@ -1,4 +1,5 @@
 using Identity.Application.AccessControl;
+using Identity.Application.Mfa;
 using Identity.Application.Recovery;
 using Identity.Application.Registrations;
 using Identity.Application.Sessions;
@@ -46,6 +47,7 @@ internal sealed partial class ExpiredRecordsCleanup(
             await services.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(pruneBefore, stoppingToken);
             await services.GetRequiredService<IAccessStore>()
                 .DeleteExpiredAuditAsync(stoppingToken);
+            await services.GetRequiredService<IMfaStore>().DeleteExpiredAsync(now, stoppingToken);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {

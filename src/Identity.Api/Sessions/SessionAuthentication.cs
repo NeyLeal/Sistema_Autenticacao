@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Api.Mfa;
 using Identity.Application.Sessions;
 using Identity.Domain.Security;
 using Identity.Domain.Sessions;
@@ -33,7 +34,7 @@ internal static class SessionAuthentication
                 Answer(context.Response, StatusCodes.Status401Unauthorized);
             options.Events.OnRedirectToAccessDenied = context =>
                 Answer(context.Response, StatusCodes.Status403Forbidden);
-        });
+        }).AddPendingCookie();
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         services.AddAntiforgery(options =>

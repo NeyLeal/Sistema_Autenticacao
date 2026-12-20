@@ -2,6 +2,7 @@ using Identity.Api.AccessControl;
 using Identity.Api.Accounts;
 using Identity.Api.Commands;
 using Identity.Api.Limits;
+using Identity.Api.Mfa;
 using Identity.Api.Oidc;
 using Identity.Api.Security;
 using Identity.Api.Sessions;
@@ -28,6 +29,11 @@ if (args is [AccessControlCommand.Name, ..])
     return await AccessControlCommand.RunAsync(args, Console.Out);
 }
 
+if (args is [MfaRecoveryCommand.Name, ..])
+{
+    return await MfaRecoveryCommand.RunAsync(args, Console.Out, Console.IsOutputRedirected);
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.AddFilter("OpenIddict", LogLevel.Warning);
@@ -39,6 +45,9 @@ builder.Services.AddSessionKeys(builder.Configuration, builder.Environment);
 builder.Services.AddSessionAuthentication();
 builder.Services.AddOidcServer(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton<AccessDecisionGate>();
+builder.Services.AddSingleton<MfaAccountLimit>();
+builder.Services.AddSingleton<MfaThrottleAudit>();
+PasskeyCeremony.AddPasskeys(builder.Services);
 builder.Services.AddScoped<AccessClaims>();
 builder.Services.AddOptions<AddressLimitOptions>()
     .Bind(builder.Configuration.GetSection(AddressLimitOptions.Section))
@@ -53,7 +62,9 @@ app.UseStatusCodePages();
 app.UseMiddleware<AnonymousRequestLimitMiddleware>();
 app.UseMiddleware<ConnectRequestMiddleware>();
 app.UseMiddleware<OidcKeyGateMiddleware>();
+app.Use(MfaAuditedRoute.AuthenticateAsync);
 app.UseAuthentication();
+app.Use(MfaAuditedRoute.RecordUnauthenticatedAsync);
 app.UseAuthorization();
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
@@ -63,6 +74,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 }).AllowAnonymous();
 app.MapAccountEndpoints();
 app.MapSessionEndpoints();
+app.MapPendingEndpoints();
+app.MapEnrollmentEndpoints();
+app.MapFactorEndpoints();
 app.MapOidcEndpoints();
 app.MapAccessDecisionEndpoints();
 

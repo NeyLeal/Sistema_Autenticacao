@@ -2,6 +2,8 @@ namespace Identity.Api.Limits;
 
 internal sealed class AnonymousRequestLimit;
 
+internal sealed class MfaRequestLimit;
+
 internal enum ServiceRoute
 {
     Revocation,

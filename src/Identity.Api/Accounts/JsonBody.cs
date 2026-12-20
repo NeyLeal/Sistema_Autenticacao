@@ -14,7 +14,9 @@ internal static class JsonBody
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { MaxDepth = MaximumDepth };
 
-    public static async Task<(T? Value, IResult? Refusal)> ReadAsync<T>(HttpContext context)
+    public static async Task<(T? Value, IResult? Refusal)> ReadAsync<T>(
+        HttpContext context,
+        int maximumLength = MaximumLength)
         where T : class
     {
         var request = context.Request;
@@ -24,7 +26,7 @@ internal static class JsonBody
             return (null, Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
         }
 
-        if (request.ContentLength > MaximumLength)
+        if (request.ContentLength > maximumLength)
         {
             return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
         }
@@ -33,10 +35,10 @@ internal static class JsonBody
 
         if (limit is { IsReadOnly: false })
         {
-            limit.MaxRequestBodySize = MaximumLength;
+            limit.MaxRequestBodySize = maximumLength;
         }
 
-        var buffer = new byte[MaximumLength + 1];
+        var buffer = new byte[maximumLength + 1];
 
         try
         {
@@ -46,7 +48,7 @@ internal static class JsonBody
                 throwOnEndOfStream: false,
                 context.RequestAborted);
 
-            if (length > MaximumLength)
+            if (length > maximumLength)
             {
                 return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
             }

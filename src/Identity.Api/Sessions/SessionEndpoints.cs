@@ -1,7 +1,9 @@
 using Identity.Api.Accounts;
 using Identity.Api.Limits;
+using Identity.Api.Mfa;
 using Identity.Application.Sessions;
 using Identity.Contracts.Accounts;
+using Identity.Contracts.Mfa;
 using Identity.Contracts.Sessions;
 using Identity.Domain.Security;
 using Microsoft.AspNetCore.Antiforgery;
@@ -52,6 +54,10 @@ internal static class SessionEndpoints
                     SessionAuthentication.Scheme,
                     SessionAuthentication.PrincipalFor(result.SessionToken!));
                 return Results.NoContent();
+            case SignInStatus.SecondFactorRequired:
+                await context.SignOutAsync(SessionAuthentication.Scheme);
+                await context.SignInPendingAsync(result.SessionToken!);
+                return Results.Ok(new SignInPendingResponse(MfaResponses.Stage(result.Stage), result.Methods));
             case SignInStatus.Busy:
                 return Problems.Busy(context);
             default:

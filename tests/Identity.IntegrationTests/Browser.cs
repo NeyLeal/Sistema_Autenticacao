@@ -35,14 +35,14 @@ internal sealed class Browser(HttpClient client) : IDisposable
         return await SendAsync(request);
     }
 
-    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
+    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken? abort = null)
     {
         if (Cookies.Count > 0)
         {
             request.Headers.Add("Cookie", string.Join("; ", Cookies.Select(cookie => $"{cookie.Key}={cookie.Value}")));
         }
 
-        var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        var response = await client.SendAsync(request, abort ?? TestContext.Current.CancellationToken);
         Store(response);
 
         return response;

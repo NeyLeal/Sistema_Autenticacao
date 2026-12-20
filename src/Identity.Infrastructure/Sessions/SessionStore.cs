@@ -1,12 +1,14 @@
 using Identity.Application.Sessions;
 using Identity.Domain.Accounts;
+using Identity.Domain.Mfa;
 using Identity.Domain.Sessions;
+using Identity.Infrastructure.Mfa;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace Identity.Infrastructure.Sessions;
 
-internal sealed class SessionStore(AuthDbContext database) : ISessionStore
+internal sealed class SessionStore(AuthDbContext database, TimeProvider clock) : ISessionStore
 {
     public async Task<SignedInAccount?> UseAsync(
         byte[] tokenHash,
@@ -14,41 +16,77 @@ internal sealed class SessionStore(AuthDbContext database) : ISessionStore
         CancellationToken cancellationToken)
     {
         var idleSince = now - AccountSession.IdleLifetime;
-        var used = await database.Sessions
-            .Where(session => session.TokenHash == tokenHash
-                && session.ExpiresAt > now
-                && session.LastUsedAt > idleSince
-                && database.Users.Any(account => account.Id == session.AccountId
-                    && account.Status == AccountStatus.Active))
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(session => session.LastUsedAt, now),
-                cancellationToken);
+        var current = database.Sessions.Where(session => session.TokenHash == tokenHash
+            && session.ExpiresAt > now
+            && session.LastUsedAt > idleSince);
+        var accountId = await current
+            .Select(session => (Guid?)session.AccountId)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (accountId is null
+            || !await database.Users.AnyAsync(
+                account => account.Id == accountId && account.Status == AccountStatus.Active,
+                cancellationToken))
+        {
+            return null;
+        }
+
+        var used = await current.ExecuteUpdateAsync(
+            setters => setters.SetProperty(session => session.LastUsedAt, now),
+            cancellationToken);
 
         if (used != 1)
         {
             return null;
         }
 
-        return await (
-            from session in database.Sessions
-            where session.TokenHash == tokenHash
-            join account in database.Users on session.AccountId equals account.Id
-            select new SignedInAccount(
+        var methods = await database.Sessions
+            .Where(session => session.TokenHash == tokenHash)
+            .Select(session => (AuthenticationMethods?)session.Methods)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (methods is null)
+        {
+            return null;
+        }
+
+        var found = await database.Users
+            .Where(account => account.Id == accountId && account.Status == AccountStatus.Active)
+            .Select(account => new SignedInAccount(
+                account.Id,
                 account.Email!,
                 database.Memberships.Any(membership => membership.AccountId == account.Id
-                    && membership.IsAdministrator)))
+                    && membership.IsAdministrator),
+                methods.Value))
             .SingleOrDefaultAsync(cancellationToken);
+
+        return found is not null
+            && SecondFactorPolicy.IsSatisfied(
+                found.Methods,
+                await database.RequiresSecondFactorAsync(found.AccountId, cancellationToken))
+                ? found
+                : null;
     }
 
     public Task EndAsync(byte[] tokenHash, CancellationToken cancellationToken) =>
-        database.Sessions.Where(session => session.TokenHash == tokenHash).ExecuteDeleteAsync(cancellationToken);
+        database.EndSessionAsync(tokenHash, clock.GetUtcNow(), cancellationToken);
 
-    public Task<int> DeleteExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<int> DeleteExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         var idleSince = now - AccountSession.IdleLifetime;
+        var expired = database.Sessions.Where(session => session.ExpiresAt <= now || session.LastUsedAt <= idleSince);
+        var deleted = 0;
 
-        return database.Sessions
-            .Where(session => session.ExpiresAt <= now || session.LastUsedAt <= idleSince)
-            .ExecuteDeleteAsync(cancellationToken);
+        await database.InTransactionAsync(
+            async () =>
+            {
+                await expired.LockAsync(cancellationToken);
+                await database.CloseEnrollmentsBoundToAsync(
+                    expired.Select(session => session.TokenHash), now, cancellationToken);
+                deleted = await expired.ExecuteDeleteAsync(cancellationToken);
+            },
+            cancellationToken);
+
+        return deleted;
     }
 }
