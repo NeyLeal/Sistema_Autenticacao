@@ -1,6 +1,12 @@
+using Identity.Domain.Mfa;
+
 namespace Identity.Application.Sessions;
 
-public sealed record SignedInAccount(string Email, bool IsAdministrator)
+public sealed record SignedInAccount(
+    Guid AccountId,
+    string Email,
+    bool IsAdministrator,
+    AuthenticationMethods Methods)
 {
     public override string ToString() => nameof(SignedInAccount);
 }

@@ -1,3 +1,5 @@
+using Identity.Domain.Mfa;
+
 namespace Identity.Domain.Sessions;
 
 public sealed class AccountSession
@@ -11,8 +13,13 @@ public sealed class AccountSession
         TokenHash = [];
     }
 
-    private AccountSession(byte[] tokenHash, Guid accountId, DateTimeOffset createdAt)
+    private AccountSession(
+        byte[] tokenHash,
+        Guid accountId,
+        DateTimeOffset createdAt,
+        AuthenticationMethods methods)
     {
+        Methods = methods;
         TokenHash = tokenHash;
         AccountId = accountId;
         CreatedAt = createdAt;
@@ -30,6 +37,12 @@ public sealed class AccountSession
 
     public DateTimeOffset ExpiresAt { get; private set; }
 
-    public static AccountSession Open(byte[] tokenHash, Guid accountId, DateTimeOffset createdAt) =>
-        new(tokenHash, accountId, createdAt);
+    public AuthenticationMethods Methods { get; private set; }
+
+    public static AccountSession Open(
+        byte[] tokenHash,
+        Guid accountId,
+        DateTimeOffset createdAt,
+        AuthenticationMethods methods = AuthenticationMethods.PasswordProof) =>
+        new(tokenHash, accountId, createdAt, methods);
 }

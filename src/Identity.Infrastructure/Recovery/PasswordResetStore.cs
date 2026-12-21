@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Identity.Application.Recovery;
 using Identity.Domain.Accounts;
 using Identity.Domain.Recovery;
+using Identity.Infrastructure.Mfa;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
@@ -9,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Identity.Infrastructure.Recovery;
 
-internal sealed class PasswordResetStore(AuthDbContext database, ILookupNormalizer normalizer) : IPasswordResetStore
+internal sealed class PasswordResetStore(AuthDbContext database, ILookupNormalizer normalizer, TimeProvider clock)
+    : IPasswordResetStore
 {
     private const int DuplicateKeyInUniqueIndex = 2601;
     private const int DuplicateKeyInConstraint = 2627;
@@ -103,6 +105,14 @@ internal sealed class PasswordResetStore(AuthDbContext database, ILookupNormaliz
         await database.Sessions
             .Where(session => session.AccountId == accountId)
             .ExecuteDeleteAsync(cancellationToken);
+        await database.RefuseAndDeleteChallengesAsync(
+            database.MfaChallenges.Where(challenge => challenge.AccountId == accountId),
+            clock.GetUtcNow(),
+            cancellationToken);
+        await database.RefuseAndDeletePendingTotpAsync(
+            database.TotpFactors.Where(factor => factor.AccountId == accountId),
+            clock.GetUtcNow(),
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return true;

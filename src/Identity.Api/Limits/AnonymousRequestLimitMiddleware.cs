@@ -1,5 +1,6 @@
 using System.Globalization;
 using Identity.Api.Accounts;
+using Identity.Api.Mfa;
 using Identity.Api.Oidc;
 using Identity.Application.Limits;
 using Identity.Contracts.Accounts;
@@ -11,7 +12,8 @@ namespace Identity.Api.Limits;
 internal sealed class AnonymousRequestLimitMiddleware(
     RequestDelegate next,
     IOptions<AddressLimitOptions> options,
-    TimeProvider clock)
+    TimeProvider clock,
+    MfaThrottleAudit audit)
 {
     private const string NoStore = "no-store";
 
@@ -32,6 +34,12 @@ internal sealed class AnonymousRequestLimitMiddleware(
             clock))
     ];
 
+    private readonly BoundedWindowCounter _mfaCounter = new(
+        options.Value.MfaRequestsPerMinutePerAddress,
+        Window,
+        options.Value.TrackedAddresses,
+        clock);
+
     private readonly BoundedWindowCounter _metadataCounter = new(
         options.Value.ServiceRequestsPerMinutePerAddress,
         Window,
@@ -43,7 +51,11 @@ internal sealed class AnonymousRequestLimitMiddleware(
         var metadata = context.GetEndpoint()?.Metadata;
         var service = metadata?.GetMetadata<ServiceRequestLimit>();
         var discovery = OidcServer.IsMetadata(context.Request.Path);
-        var limited = discovery || service is not null || metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
+        var secondFactor = metadata?.GetMetadata<MfaRequestLimit>() is not null;
+        var limited = discovery
+            || secondFactor
+            || service is not null
+            || metadata?.GetMetadata<AnonymousRequestLimit>() is not null;
 
         if ((limited && !discovery) || metadata?.GetMetadata<NoStoreResponse>() is not null)
         {
@@ -57,6 +69,7 @@ internal sealed class AnonymousRequestLimitMiddleware(
 
         var counter = discovery
             ? _metadataCounter
+            : secondFactor ? _mfaCounter
             : service is null ? _counter : _serviceCounters[(int)service.Route];
 
         if (counter.TryAcquire(ClientAddressPartition.From(context.Connection.RemoteIpAddress)))
@@ -64,11 +77,21 @@ internal sealed class AnonymousRequestLimitMiddleware(
             return next(context);
         }
 
+        return RejectAsync(context);
+    }
+
+    private async Task RejectAsync(HttpContext context)
+    {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<MfaAuditedRoute>() is { } route)
+        {
+            await audit.RecordAsync(context.RequestServices, route.Action);
+        }
+
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers[HeaderNames.RetryAfter] =
             ((int)Window.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 
-        return Problems.WithCodes(StatusCodes.Status429TooManyRequests, ProblemCodes.TooManyRequests)
+        await Problems.WithCodes(StatusCodes.Status429TooManyRequests, ProblemCodes.TooManyRequests)
             .ExecuteAsync(context);
     }
 }

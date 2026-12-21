@@ -70,7 +70,7 @@ public sealed class AccountModelTests
 
         var foreignKeys = context.Model.GetEntityTypes().SelectMany(entity => entity.GetForeignKeys()).ToList();
 
-        Assert.Equal(16, foreignKeys.Count);
+        Assert.Equal(22, foreignKeys.Count);
         Assert.All(foreignKeys, key => Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior));
     }
 }

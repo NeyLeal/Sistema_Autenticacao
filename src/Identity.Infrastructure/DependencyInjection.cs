@@ -2,6 +2,7 @@ using Identity.Application.AccessControl;
 using Identity.Application.Accounts;
 using Identity.Application.Email;
 using Identity.Application.Limits;
+using Identity.Application.Mfa;
 using Identity.Application.Oidc;
 using Identity.Application.Recovery;
 using Identity.Application.Registrations;
@@ -10,6 +11,7 @@ using Identity.Infrastructure.AccessControl;
 using Identity.Infrastructure.Accounts;
 using Identity.Infrastructure.Email;
 using Identity.Infrastructure.Maintenance;
+using Identity.Infrastructure.Mfa;
 using Identity.Infrastructure.Oidc;
 using Identity.Infrastructure.Passwords;
 using Identity.Infrastructure.Persistence;
@@ -46,6 +48,7 @@ public static class DependencyInjection
         services.AddAccounts();
         services.AddRegistrations(configuration);
         services.AddSessions();
+        services.AddSecondFactors(configuration);
         services.AddPasswordRecovery();
         services.AddOidcStorage();
         services.AddAccessControl();
@@ -146,6 +149,21 @@ public static class DependencyInjection
         services.AddScoped<ISignInStore, SignInStore>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<SignIn>();
+    }
+
+    private static void AddSecondFactors(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton<IValidateOptions<MfaOptions>, MfaOptionsValidator>();
+        services.AddOptions<MfaOptions>()
+            .Bind(configuration.GetSection(MfaOptions.Section))
+            .ValidateOnStart();
+        services.AddSingleton<ITotpSecretProtector, TotpSecretProtector>();
+        services.AddScoped<IMfaStore, MfaStore>();
+        services.AddSingleton<IMfaAuditDiagnostics, MfaAuditDiagnostics>();
+        services.AddScoped<PendingSignIn>();
+        services.AddScoped<FactorEnrollment>();
+        services.AddScoped<FactorManagement>();
+        services.AddScoped<OperationalRecovery>();
     }
 
     private static void AddPasswordRecovery(this IServiceCollection services)

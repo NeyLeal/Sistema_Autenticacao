@@ -9,6 +9,7 @@ using Identity.Api.Limits;
 using Identity.Api.Sessions;
 using Identity.Application.Oidc;
 using Identity.Application.Sessions;
+using Identity.Domain.Mfa;
 using Identity.Domain.Oidc;
 using Identity.Domain.Security;
 using Identity.Infrastructure.Registrations;
@@ -113,10 +114,13 @@ internal static class OidcEndpoints
         descriptor.Properties[StampProperty] = JsonSerializer.SerializeToElement(Fingerprint(session.Account.SecurityStamp));
         descriptor.Properties[AuthenticatedAtProperty] =
             JsonSerializer.SerializeToElement(session.AuthenticatedAt.ToUnixTimeSeconds());
+        descriptor.Properties[OidcSecondFactor.MethodsProperty] =
+            JsonSerializer.SerializeToElement((int)session.Methods);
 
         var authorization = await authorizations.CreateAsync(descriptor, http.RequestAborted);
         var authorizationId = await authorizations.GetIdAsync(authorization, http.RequestAborted);
-        var principal = BuildPrincipal(session.Account, session.AuthenticatedAt, scopes, authorizationId!, audiences);
+        var principal = BuildPrincipal(
+            session.Account, session.AuthenticatedAt, session.Methods, scopes, authorizationId!, audiences);
 
         return Results.SignIn(principal, properties: null, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -175,8 +179,10 @@ internal static class OidcEndpoints
             ? DateTimeOffset.FromUnixTimeSeconds(properties[AuthenticatedAtProperty].GetInt64())
             : default;
         var expiresAt = authenticatedAt + OidcServer.RefreshTokenLifetime;
+        var methods = OidcSecondFactor.Methods(properties);
 
         if (account is null
+            || !await accounts.SatisfiesSecondFactorAsync(personId, methods, http.RequestAborted)
             || !StampMatches(properties[StampProperty], account.SecurityStamp)
             || (request.IsRefreshTokenGrantType() && now >= expiresAt))
         {
@@ -193,7 +199,7 @@ internal static class OidcEndpoints
         var audiences = properties.TryGetValue(AudiencesProperty, out var stored) ? Strings(stored) : [];
         var scopes = await CurrentScopesAsync(
             applications, request.ClientId, presented.GetScopes(), http.RequestAborted);
-        var principal = BuildPrincipal(account, authenticatedAt, scopes, authorizationId, audiences);
+        var principal = BuildPrincipal(account, authenticatedAt, methods, scopes, authorizationId, audiences);
         var remaining = expiresAt - now;
 
         if (remaining > TimeSpan.Zero)
@@ -227,7 +233,9 @@ internal static class OidcEndpoints
 
         var account = await accounts.FindEligibleAsync(personId, clock.GetUtcNow(), http.RequestAborted);
 
-        if (account is null)
+        if (account is null
+            || !await OidcSecondFactor.IsSatisfiedAsync(
+                principal.GetAuthorizationId(), personId, authorizations, accounts, http.RequestAborted))
         {
             return Refuse(Errors.InvalidToken, "O token de acesso não é válido.", challenge: true);
         }
@@ -400,6 +408,7 @@ internal static class OidcEndpoints
     private static ClaimsPrincipal BuildPrincipal(
         OidcAccount account,
         DateTimeOffset authenticatedAt,
+        AuthenticationMethods methods,
         IEnumerable<string> scopes,
         string authorizationId,
         string[] audiences)
@@ -415,6 +424,10 @@ internal static class OidcEndpoints
             Claims.AuthenticationTime,
             authenticatedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
             ClaimValueTypes.Integer64));
+        identity.AddClaim(new Claim(
+            Claims.AuthenticationMethodReference,
+            JsonSerializer.Serialize(SecondFactorPolicy.References(methods)),
+            "JSON_ARRAY"));
 
         if (granted.Contains(Scopes.Email))
         {

@@ -24,6 +24,9 @@ internal static class OidcTokenHandlers
             handler.UseSingletonHandler<IntrospectionAudience>()
                 .SetOrder(OpenIddictServerHandlers.Introspection.ValidateAuthorizedParty.Descriptor.Order + 500));
         server.AddEventHandler<HandleIntrospectionRequestContext>(handler =>
+            handler.UseScopedHandler<IntrospectionSecondFactor>()
+                .SetOrder(int.MaxValue - 100_500));
+        server.AddEventHandler<HandleIntrospectionRequestContext>(handler =>
             handler.UseSingletonHandler<MinimalIntrospection>()
                 .SetOrder(int.MaxValue - 100_000));
         server.AddEventHandler<HandleIntrospectionRequestContext>(handler =>

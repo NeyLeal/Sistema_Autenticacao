@@ -19,4 +19,9 @@ public static class ProblemCodes
     public const string Busy = "servico_ocupado";
     public const string InvalidCredentials = "credenciais_invalidas";
     public const string InvalidAntiforgery = "antifalsificacao_invalida";
+    public const string ReauthenticationRequired = "reautenticacao_necessaria";
+    public const string FactorAlreadyEnrolled = "fator_ja_cadastrado";
+    public const string LastFactor = "ultimo_fator";
+    public const string PasskeyRejected = "passkey_recusada";
+    public const string SecondFactorUnavailable = "segundo_fator_indisponivel";
 }

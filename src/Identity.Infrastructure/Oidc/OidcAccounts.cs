@@ -1,6 +1,8 @@
 using Identity.Application.Oidc;
 using Identity.Domain.Accounts;
+using Identity.Domain.Mfa;
 using Identity.Domain.Sessions;
+using Identity.Infrastructure.Mfa;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,15 +23,43 @@ internal sealed class OidcAccounts(AuthDbContext database) : IOidcAccounts
             where account.Status == AccountStatus.Active
                 && account.EmailConfirmed
                 && (account.LockoutEnd == null || account.LockoutEnd <= now)
-            select new { account.PersonId, account.Email, account.SecurityStamp, session.CreatedAt })
+            select new
+            {
+                account.Id,
+                account.PersonId,
+                account.Email,
+                account.SecurityStamp,
+                session.CreatedAt,
+                session.Methods
+            })
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
 
         return found is null
+            || !SecondFactorPolicy.IsSatisfied(
+                found.Methods,
+                await database.RequiresSecondFactorAsync(found.Id, cancellationToken))
             ? null
             : new OidcSession(
                 new OidcAccount(found.PersonId, found.Email!, true, found.SecurityStamp ?? string.Empty),
-                found.CreatedAt);
+                found.CreatedAt,
+                found.Methods);
+    }
+
+    public async Task<bool> SatisfiesSecondFactorAsync(
+        Guid personId,
+        AuthenticationMethods methods,
+        CancellationToken cancellationToken)
+    {
+        var accountId = await database.Users
+            .Where(account => account.PersonId == personId)
+            .Select(account => (Guid?)account.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return accountId is { } id
+            && SecondFactorPolicy.IsSatisfied(
+                methods,
+                await database.RequiresSecondFactorAsync(id, cancellationToken));
     }
 
     public async Task<Guid?> FindSessionPersonAsync(
